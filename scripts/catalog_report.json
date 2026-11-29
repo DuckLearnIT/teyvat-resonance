@@ -1,0 +1,57 @@
+{
+  "elapsedSec": 29.51,
+  "totalTracks": 1989,
+  "totalAlbums": 53,
+  "playableYoutubeTracks": 1915,
+  "youtubeCoveragePct": 96.28,
+  "vocalCounts": {
+    "lyrical": 79,
+    "choral": 230,
+    "instrumental": 1680
+  },
+  "regionCounts": {
+    "Teyvat & Special": 130,
+    "Nod-Krai": 244,
+    "Event & Special": 330,
+    "Mondstadt": 101,
+    "Character & Special": 149,
+    "Natlan": 210,
+    "Fontaine": 214,
+    "Sumeru": 212,
+    "Liyue": 86,
+    "Enkanomiya": 67,
+    "Dragonspine": 23,
+    "Inazuma": 72,
+    "Event & Simulanka": 54,
+    "Chenyu Vale": 57,
+    "The Chasm": 40
+  },
+  "moodCounts": {
+    "dreamy": 199,
+    "focus": 610,
+    "chill": 332,
+    "night": 224,
+    "melancholy": 162,
+    "dramatic": 158,
+    "joyful": 102,
+    "epic": 202
+  },
+  "invalidFeatures": 0,
+  "anchorVocalChecks": {
+    "La vaguelette": "lyrical",
+    "La vaguelette - Instrumental": "instrumental",
+    "Emberfire": "lyrical",
+    "Emberfire - Instrumental": "instrumental",
+    "Blazing Heart - English Version": "lyrical",
+    "Blazing Heart - Instrumental": "instrumental",
+    "Passing Memories - Genshin Impact's 4th Anniversary English Theme Song": "lyrical",
+    "Devastation and Redemption": "lyrical",
+    "Polumnia Omnia": "choral",
+    "Rage Beneath the Mountains": "choral",
+    "Saltatio Favillae": "choral",
+    "Liyue": "instrumental",
+    "Dawn Winery Theme": "lyrical"
+  },
+  "catalogBytes": 2085320,
+  "albumsBytes": 23655
+}
