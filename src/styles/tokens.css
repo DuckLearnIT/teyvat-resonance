@@ -1,40 +1,35 @@
 :root {
-  --bg-canvas: #0A0B14;
-  --bg-surface: #121424;
-  --bg-elevated: #1A1D33;
-  --bg-glass: rgba(18, 20, 36, 0.78);
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(232, 201, 126, 0.34);
+  --room-wall-base: #131A24;
+  --room-wall-grid: rgba(148, 174, 210, 0.055);
+  --desk-wood-top: #552624;
+  --desk-wood-bottom: #2C1212;
+  --tv-chassis-outer: #262A31;
+  --tv-chassis-inner: #171A20;
+  --vcr-chassis: #1F2329;
+  --vcr-panel: #13161B;
+  --speaker-wood-light: #8C5535;
+  --speaker-wood-dark: #4A2918;
 
-  --text-primary: #F4F5F9;
-  --text-secondary: #A6AEC4;
-  --text-muted: #707894;
+  --crt-blue: #49A5E8;
+  --crt-cream: #E6EAF0;
+  --crt-phosphor: #58F29C;
+  --crt-amber: #F5B841;
+  --crt-crimson: #F25C69;
 
-  --accent-gold: #E8C97E;
-  --accent-gold-strong: #F4DB9A;
-  --accent-gold-dim: rgba(232, 201, 126, 0.14);
+  --text-primary: #F1F5F9;
+  --text-secondary: #A6B2C6;
+  --text-muted: #6C788E;
+  --accent-gold: #F5B841;
 
-  --mood-chill: #5ED4B4;
-  --mood-focus: #56B4F5;
-  --mood-melancholy: #8E9BFF;
-  --mood-epic: #F26B5B;
-  --mood-joyful: #E8B858;
-  --mood-night: #9BE0F6;
-  --mood-dramatic: #A77BFF;
-  --mood-dreamy: #E58BD8;
-
-  --ambient-color: #E8C97E;
-
-  --font-display: 'Playfair Display', Georgia, serif;
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Chakra Petch', 'Be Vietnam Pro', sans-serif;
+  --font-sans: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 }
 
 html {
   color-scheme: dark;
-  scroll-padding-bottom: 112px;
   font-family: var(--font-sans);
-  background-color: var(--bg-canvas);
+  background-color: var(--room-wall-base);
   color: var(--text-primary);
 }
 
@@ -47,35 +42,151 @@ html {
   font-variant-numeric: tabular-nums;
 }
 
-.celestial-card {
-  background: linear-gradient(160deg, rgba(26, 29, 51, 0.88) 0%, rgba(16, 18, 33, 0.92) 100%);
-  border: 1px solid var(--border-subtle);
-  box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.6);
+/* Video-store tiled room backdrop */
+.room-wall-bg {
+  background-color: var(--room-wall-base);
+  background-image:
+    radial-gradient(ellipse 68% 58% at 52% 44%, rgba(65, 130, 195, 0.16) 0%, rgba(19, 26, 36, 0.72) 60%, rgba(10, 14, 20, 0.96) 100%),
+    linear-gradient(to right, var(--room-wall-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--room-wall-grid) 1px, transparent 1px);
+  background-size: 100% 100%, 72px 72px, 72px 72px;
 }
 
-.celestial-glass {
-  background: var(--bg-glass);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+.desk-mahogany {
+  background: linear-gradient(180deg, #642B28 0%, #4A1F1E 20%, #341515 72%, #220D0E 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 195, 168, 0.16), 0 -10px 28px rgba(0, 0, 0, 0.55);
 }
 
-/* Custom subtle scrollbars */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+.speaker-wood-cabinet {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 210, 175, 0.03) 0px,
+      rgba(255, 210, 175, 0.03) 2px,
+      rgba(0, 0, 0, 0.06) 2px,
+      rgba(0, 0, 0, 0.06) 6px
+    ),
+    linear-gradient(155deg, #985D3A 0%, #734227 52%, #4A2817 100%);
+  box-shadow:
+    inset 0 2px 2px rgba(255, 224, 196, 0.22),
+    inset 0 -4px 10px rgba(0, 0, 0, 0.5),
+    0 18px 36px rgba(0, 0, 0, 0.65);
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
+.tv-chassis-shell {
+  background: linear-gradient(180deg, #323740 0%, #24282F 18%, #1C2026 88%, #14171C 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.13),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.65),
+    0 24px 55px rgba(0, 0, 0, 0.72);
 }
 
-::-webkit-scrollbar-thumb {
-  background: rgba(166, 174, 196, 0.22);
-  border-radius: 9999px;
+.vcr-chassis-shell {
+  background: linear-gradient(180deg, #2B3038 0%, #1E2228 24%, #15181D 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.7),
+    0 20px 40px rgba(0, 0, 0, 0.75);
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(232, 201, 126, 0.42);
+/* Curved CRT Glass Overlay */
+.crt-glass-reflection {
+  background:
+    radial-gradient(ellipse 68% 45% at 62% 28%, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.03) 42%, transparent 72%),
+    radial-gradient(circle at 50% 50%, transparent 62%, rgba(0, 0, 0, 0.42) 100%);
+  box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.78);
+}
+
+.crt-scanlines {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.24) 3px,
+    rgba(0, 0, 0, 0.24) 4px
+  );
+}
+
+@keyframes crtStaticBurst {
+  0% { opacity: 0.9; filter: contrast(1.6) brightness(1.3); }
+  40% { opacity: 0.55; transform: translateY(-2px) scaleY(1.02); }
+  100% { opacity: 0; transform: translateY(0) scaleY(1); }
+}
+
+.animate-crt-static {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.26) 0 2px, rgba(0, 0, 0, 0.35) 2px 4px),
+    repeating-linear-gradient(90deg, rgba(73, 165, 232, 0.22) 0 6px, rgba(245, 184, 65, 0.15) 6px 12px);
+  animation: crtStaticBurst 320ms steps(4, end) forwards;
+}
+
+@keyframes crtBeamOff {
+  0% { transform: scale(1, 1); filter: brightness(1.8); opacity: 1; }
+  55% { transform: scale(1, 0.02); filter: brightness(2.5); opacity: 1; }
+  100% { transform: scale(0.05, 0.01); filter: brightness(1); opacity: 0; }
+}
+
+.animate-crt-off {
+  animation: crtBeamOff 280ms ease-in forwards;
+}
+
+@keyframes vhsInsertFlight {
+  0% {
+    transform: translate(-180px, -110px) rotate(-8deg) scale(0.95);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  75% {
+    transform: translate(0px, -18px) rotate(0deg) scale(1.02);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(0px, 14px) scale(0.84);
+    opacity: 0;
+  }
+}
+
+.animate-vhs-insert {
+  animation: vhsInsertFlight 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes wooferBeat {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.032); }
+}
+
+.animate-woofer-beat {
+  animation: wooferBeat 640ms ease-in-out infinite;
+}
+
+@keyframes spinSlow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.animate-reel-spin {
+  animation: spinSlow 2.6s linear infinite;
+}
+
+/* Custom sleek scrollbars inside CRT screen */
+.crt-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.crt-scroll::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.crt-scroll::-webkit-scrollbar-thumb {
+  background: rgba(166, 178, 198, 0.32);
+  border-radius: 3px;
+}
+
+.crt-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(73, 165, 232, 0.65);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -83,6 +194,5 @@ html {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
   }
 }

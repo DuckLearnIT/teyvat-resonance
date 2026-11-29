@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { cn } from '../utils/format';
 
@@ -73,7 +72,7 @@ function ensureYouTubeApi(): Promise<void> {
   return ytApiPromise;
 }
 
-export function YouTubePlayerBridge() {
+export function YouTubePlayerBridge({ visible }: { visible: boolean }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const readyRef = useRef(false);
@@ -85,7 +84,6 @@ export function YouTubePlayerBridge() {
   const volume = useAppStore((s) => s.settings.volume);
   const muted = useAppStore((s) => s.settings.muted);
   const seekTargetSec = useAppStore((s) => s.seekTargetSec);
-  const videoPeekOpen = useAppStore((s) => s.videoPeekOpen);
 
   const setIsPlaying = useAppStore((s) => s.setIsPlaying);
   const setProgress = useAppStore((s) => s.setProgress);
@@ -93,7 +91,6 @@ export function YouTubePlayerBridge() {
   const nextTrack = useAppStore((s) => s.nextTrack);
   const prevTrack = useAppStore((s) => s.prevTrack);
   const handleYoutubeError = useAppStore((s) => s.handleYoutubeError);
-  const setVideoPeekOpen = useAppStore((s) => s.setVideoPeekOpen);
 
   // Initialize YT.Player once a valid youtubeId is available and keep mounted forever
   useEffect(() => {
@@ -252,30 +249,14 @@ export function YouTubePlayerBridge() {
   return (
     <div
       className={cn(
-        videoPeekOpen
-          ? 'fixed bottom-24 right-4 z-40 w-[300px] sm:w-[340px] rounded-2xl overflow-hidden border border-[#E8C97E]/35 bg-[#0A0B14] shadow-2xl transition-all duration-200'
-          : 'fixed -left-[9999px] top-0 w-[320px] h-[180px] opacity-0 pointer-events-none'
+        'absolute inset-0 bg-black transition-opacity duration-300',
+        visible
+          ? 'opacity-100 z-10 pointer-events-auto'
+          : 'opacity-0 z-0 pointer-events-none'
       )}
-      aria-hidden={!videoPeekOpen}
+      aria-hidden={!visible}
     >
-      {videoPeekOpen && (
-        <div className="flex items-center justify-between px-3 py-1.5 bg-[#121424] border-b border-white/10">
-          <span className="text-xs font-medium text-[#E8C97E] truncate">
-            YouTube Official • {currentTrack?.title ?? 'HOYO-MiX'}
-          </span>
-          <button
-            type="button"
-            onClick={() => setVideoPeekOpen(false)}
-            className="p-1 rounded-md text-[#A6AEC4] hover:text-white hover:bg-white/10"
-            aria-label="Thu gọn khung video YouTube"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-      <div className="w-full aspect-video bg-black">
-        <div ref={hostRef} className="w-full h-full" />
-      </div>
+      <div ref={hostRef} className="w-full h-full" />
     </div>
   );
 }

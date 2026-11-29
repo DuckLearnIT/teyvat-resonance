@@ -186,4 +186,14 @@ export interface AppSettings {
   lastTrackId?: string;
 }
 
-export type NavTab = 'mood' | 'mixes' | 'library' | 'dna';
+export type TvChannel = 'mood' | 'player' | 'library' | 'dna';
+export type NavTab = TvChannel;
+export type ShelfMode = 'queue' | 'mixes' | 'vocal' | 'instrumental' | 'albums';
+
+export interface InsertingTapeMeta {
+  title: string;
+  subtitle: string;
+  color: string;
+  vocalLabel: string;
+}
+

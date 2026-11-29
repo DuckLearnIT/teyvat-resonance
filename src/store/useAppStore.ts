@@ -11,7 +11,7 @@ import {
   saveSettings,
   saveTasteProfile,
 } from '../db/storage';
-import { getCurrentTimeSlot, MOOD_MAP } from '../engine/moods';
+import { getCurrentTimeSlot, MOOD_MAP, REGION_ACCENT_COLORS } from '../engine/moods';
 import {
   adaptUpcomingQueue,
   generateAutoMixes,
@@ -28,6 +28,7 @@ import type {
   Album,
   AppSettings,
   GeneratedPlaylist,
+  InsertingTapeMeta,
   InteractionEvent,
   InteractionType,
   MoodId,
@@ -35,10 +36,19 @@ import type {
   SavedPlaylist,
   ScoredTrack,
   SessionSignal,
+  ShelfMode,
   Track,
+  TvChannel,
   UserTasteProfile,
   VocalFilter,
 } from '../types/music';
+import { VOCAL_TYPE_META } from '../utils/format';
+import {
+  playButtonPress,
+  playKnobClick,
+  playTapeEject,
+  playTapeInsert,
+} from '../utils/vhsSfx';
 
 export interface ToastItem {
   id: string;
@@ -55,8 +65,17 @@ interface AppState {
   tracksById: Record<string, Track>;
   regions: string[];
 
-  // Navigation & UI
+  // Navigation & Diegetic CRT / VHS UI
   activeTab: NavTab;
+  tvChannel: TvChannel;
+  tvPower: boolean;
+  crtScanlines: boolean;
+  sfxEnabled: boolean;
+  playerVisualMode: 'video' | 'deck';
+  shelfMode: ShelfMode;
+  insertingTape: InsertingTapeMeta | null;
+  staticFlash: boolean;
+  osdBanner: string | null;
   queueDrawerOpen: boolean;
   videoPeekOpen: boolean;
   toasts: ToastItem[];
@@ -85,10 +104,19 @@ interface AppState {
   // Lifecycle & Actions
   initApp: () => Promise<void>;
   setActiveTab: (tab: NavTab) => void;
+  setTvChannel: (channel: TvChannel) => void;
+  cycleTvChannel: () => void;
+  cycleVocalFilter: () => void;
+  toggleTvPower: () => void;
+  toggleCrtScanlines: () => void;
+  toggleSfxEnabled: () => void;
+  setPlayerVisualMode: (mode: 'video' | 'deck') => void;
+  setShelfMode: (mode: ShelfMode) => void;
   setQueueDrawerOpen: (open: boolean) => void;
   setVideoPeekOpen: (open: boolean) => void;
   pushToast: (message: string, tone?: ToastItem['tone']) => void;
   dismissToast: (id: string) => void;
+  showOsd: (label: string) => void;
 
   // Mood / Filter Controls
   setActiveMood: (moodId: MoodId) => void;
@@ -98,8 +126,11 @@ interface AppState {
   refreshMoodPreview: () => void;
   refreshAutoMixes: () => void;
 
-  // Playback Controls
+  // Playback & Tape Controls
   generateAndPlayMood: (moodOverride?: MoodId) => void;
+  insertTapeAndPlayTrack: (track: Track) => void;
+  insertTapeAndPlayList: (items: ScoredTrack[], startIndex?: number, label?: string) => void;
+  ejectTape: () => void;
   playScoredList: (items: ScoredTrack[], startIndex?: number, label?: string) => void;
   playTrackList: (tracks: Track[], startIndex?: number) => void;
   playSingleTrack: (track: Track) => void;
@@ -139,6 +170,26 @@ function persistSettingsDebounced(settings: AppSettings): void {
   saveSettings(settings).catch(() => {});
 }
 
+let osdTimer: number | undefined;
+let insertTimer: number | undefined;
+let staticTimer: number | undefined;
+
+const CHANNEL_ORDER: TvChannel[] = ['mood', 'player', 'library', 'dna'];
+const CHANNEL_OSD: Record<TvChannel, string> = {
+  mood: 'CH-01 • CHỌN MOOD',
+  player: 'CH-02 • ĐANG PHÁT',
+  library: 'CH-03 • KHO BĂNG',
+  dna: 'CH-04 • TASTE DNA',
+};
+const VOCAL_ORDER: VocalFilter[] = ['all', 'vocal', 'lyrical', 'choral', 'instrumental'];
+const VOCAL_OSD: Record<VocalFilter, string> = {
+  all: 'LỌC: TẤT CẢ NHẠC',
+  vocal: 'LỌC: NHẠC CÓ LỜI',
+  lyrical: 'LỌC: CA KHÚC HÁT LỜI',
+  choral: 'LỌC: HỢP XƯỚNG / OPERA',
+  instrumental: 'LỌC: NHẠC KHÔNG LỜI',
+};
+
 function makeEventId(): string {
   return `ev-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -152,6 +203,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   regions: [],
 
   activeTab: 'mood',
+  tvChannel: 'mood',
+  tvPower: true,
+  crtScanlines: true,
+  sfxEnabled: true,
+  playerVisualMode: 'video',
+  shelfMode: 'queue',
+  insertingTape: null,
+  staticFlash: false,
+  osdBanner: null,
   queueDrawerOpen: false,
   videoPeekOpen: false,
   toasts: [],
@@ -264,7 +324,83 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  setActiveTab: (tab) => set({ activeTab: tab }),
+  showOsd: (label) => {
+    window.clearTimeout(osdTimer);
+    set({ osdBanner: label });
+    osdTimer = window.setTimeout(() => {
+      set({ osdBanner: null });
+    }, 2200);
+  },
+
+  setActiveTab: (tab) => get().setTvChannel(tab),
+
+  setTvChannel: (channel) => {
+    playKnobClick(get().sfxEnabled);
+    set({
+      tvChannel: channel,
+      activeTab: channel,
+      tvPower: true,
+      staticFlash: true,
+    });
+    window.clearTimeout(staticTimer);
+    staticTimer = window.setTimeout(() => set({ staticFlash: false }), 240);
+    get().showOsd(CHANNEL_OSD[channel]);
+  },
+
+  cycleTvChannel: () => {
+    const cur = get().tvChannel;
+    const next = CHANNEL_ORDER[(CHANNEL_ORDER.indexOf(cur) + 1) % CHANNEL_ORDER.length];
+    get().setTvChannel(next);
+  },
+
+  cycleVocalFilter: () => {
+    const cur = get().settings.vocalFilter;
+    const next = VOCAL_ORDER[(VOCAL_ORDER.indexOf(cur) + 1) % VOCAL_ORDER.length];
+    playKnobClick(get().sfxEnabled);
+    get().setVocalFilter(next);
+    get().showOsd(VOCAL_OSD[next]);
+  },
+
+  toggleTvPower: () => {
+    const next = !get().tvPower;
+    playButtonPress(get().sfxEnabled);
+    set({
+      tvPower: next,
+      isPlaying: next ? get().isPlaying : false,
+      staticFlash: next,
+    });
+    if (next) {
+      window.clearTimeout(staticTimer);
+      staticTimer = window.setTimeout(() => set({ staticFlash: false }), 260);
+      get().showOsd(CHANNEL_OSD[get().tvChannel]);
+    }
+  },
+
+  toggleCrtScanlines: () => {
+    const next = !get().crtScanlines;
+    playButtonPress(get().sfxEnabled);
+    set({ crtScanlines: next });
+    get().showOsd(next ? 'CRT SCANLINES: ON' : 'CRT SCANLINES: OFF');
+  },
+
+  toggleSfxEnabled: () => {
+    const next = !get().sfxEnabled;
+    if (next) playButtonPress(true);
+    set({ sfxEnabled: next });
+    get().showOsd(next ? 'ÂM THANH CƠ HỌC: BẬT' : 'ÂM THANH CƠ HỌC: TẮT');
+  },
+
+  setPlayerVisualMode: (mode) => {
+    playButtonPress(get().sfxEnabled);
+    set({ playerVisualMode: mode });
+    get().showOsd(mode === 'video' ? 'CHẾ ĐỘ: MV YOUTUBE' : 'CHẾ ĐỘ: BÌA BĂNG & THÔNG TIN');
+  },
+
+  setShelfMode: (shelfMode) => {
+    playButtonPress(get().sfxEnabled);
+    set({ shelfMode });
+  },
+
   setQueueDrawerOpen: (open) => set({ queueDrawerOpen: open }),
   setVideoPeekOpen: (open) => set({ videoPeekOpen: open }),
 
@@ -357,6 +493,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const finalSettings = { ...nextSettings, lastTrackId: first.id };
     persistSettingsDebounced(finalSettings);
 
+    playTapeInsert(state.sfxEnabled);
+    window.clearTimeout(insertTimer);
+    window.clearTimeout(staticTimer);
+
     set({
       settings: finalSettings,
       previewMoodPlaylist: generated,
@@ -367,8 +507,102 @@ export const useAppStore = create<AppState>((set, get) => ({
       currentTime: 0,
       duration: first.durationSec,
       lastAdaptationNotice: null,
+      tvPower: true,
+      tvChannel: 'player',
+      activeTab: 'player',
+      playerVisualMode: 'video',
+      staticFlash: true,
+      insertingTape: {
+        title: generated.title,
+        subtitle: first.title,
+        color: MOOD_MAP[moodId].accentHex,
+        vocalLabel: VOCAL_TYPE_META[first.vocalType].shortLabel,
+      },
     });
+    insertTimer = window.setTimeout(() => set({ insertingTape: null }), 540);
+    staticTimer = window.setTimeout(() => set({ staticFlash: false }), 420);
+    state.showOsd(`ĐÚT BĂNG • ${generated.title.toUpperCase()}`);
     state.pushToast(`Đang phát "${generated.title}" (${generated.tracks.length} bài)`, 'gold');
+  },
+
+  insertTapeAndPlayTrack: (track) => {
+    if (!track.youtubeId) {
+      get().pushToast('Băng này chỉ lưu thông tin (chưa có nguồn phát YouTube).', 'warn');
+      return;
+    }
+    const state = get();
+    playTapeInsert(state.sfxEnabled);
+    window.clearTimeout(insertTimer);
+    window.clearTimeout(staticTimer);
+
+    set({
+      tvPower: true,
+      tvChannel: 'player',
+      activeTab: 'player',
+      playerVisualMode: 'video',
+      staticFlash: true,
+      insertingTape: {
+        title: track.title,
+        subtitle: track.album,
+        color: REGION_ACCENT_COLORS[track.region] ?? '#49A5E8',
+        vocalLabel: VOCAL_TYPE_META[track.vocalType].shortLabel,
+      },
+    });
+    insertTimer = window.setTimeout(() => set({ insertingTape: null }), 540);
+    staticTimer = window.setTimeout(() => set({ staticFlash: false }), 420);
+    state.showOsd(`TAPE IN • ${track.title.toUpperCase()}`);
+
+    const existingIdx = state.queue.findIndex((q) => q.track.id === track.id);
+    if (existingIdx >= 0) {
+      get().jumpToQueueIndex(existingIdx);
+      return;
+    }
+    get().startTrackRadio(track);
+  },
+
+  insertTapeAndPlayList: (items, startIndex = 0, label) => {
+    if (!items.length) return;
+    const idx = Math.max(0, Math.min(items.length - 1, startIndex));
+    const target = items[idx].track;
+    const state = get();
+    playTapeInsert(state.sfxEnabled);
+    window.clearTimeout(insertTimer);
+    window.clearTimeout(staticTimer);
+
+    set({
+      tvPower: true,
+      tvChannel: 'player',
+      activeTab: 'player',
+      playerVisualMode: 'video',
+      staticFlash: true,
+      insertingTape: {
+        title: label || target.title,
+        subtitle: target.album,
+        color: REGION_ACCENT_COLORS[target.region] ?? '#49A5E8',
+        vocalLabel: VOCAL_TYPE_META[target.vocalType].shortLabel,
+      },
+    });
+    insertTimer = window.setTimeout(() => set({ insertingTape: null }), 540);
+    staticTimer = window.setTimeout(() => set({ staticFlash: false }), 420);
+    state.showOsd(`TAPE IN • ${(label || target.title).toUpperCase()}`);
+    state.playScoredList(items, idx, label);
+  },
+
+  ejectTape: () => {
+    const state = get();
+    playTapeEject(state.sfxEnabled);
+    set({
+      isPlaying: false,
+      currentTrack: null,
+      currentTime: 0,
+      tvChannel: 'mood',
+      activeTab: 'mood',
+      staticFlash: true,
+    });
+    window.clearTimeout(staticTimer);
+    staticTimer = window.setTimeout(() => set({ staticFlash: false }), 260);
+    state.showOsd('EJECT • CH-01 CHỌN MOOD');
+    state.pushToast('Đã nhả băng khỏi đầu VCR.', 'info');
   },
 
   playScoredList: (items, startIndex = 0, label) => {
@@ -405,7 +639,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
     const chosenId = tracks[startIndex]?.id;
     const idx = Math.max(0, scored.findIndex((s) => s.track.id === chosenId));
-    get().playScoredList(scored, idx);
+    get().insertTapeAndPlayList(scored, idx, tracks[idx]?.album);
   },
 
   playSingleTrack: (track) => {
@@ -496,11 +730,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       state.pushToast('Không tìm thấy bài tương đồng có nguồn phát.', 'warn');
       return;
     }
-    state.playScoredList(radio.tracks, 0, radio.title);
+    state.insertTapeAndPlayList(radio.tracks, 0, radio.title);
   },
 
   setIsPlaying: (isPlaying) => set({ isPlaying }),
-  togglePlayPause: () => set((s) => ({ isPlaying: !s.isPlaying })),
+  togglePlayPause: () => {
+    const state = get();
+    playButtonPress(state.sfxEnabled);
+    if (!state.currentTrack) {
+      state.generateAndPlayMood();
+      return;
+    }
+    const next = !state.isPlaying;
+    set({ isPlaying: next, tvPower: next ? true : state.tvPower });
+    state.showOsd(next ? '▶ PLAY' : '❚❚ PAUSE');
+  },
   setProgress: (currentTime, duration) =>
     set((s) => ({
       currentTime,

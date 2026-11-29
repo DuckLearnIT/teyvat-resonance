@@ -14,51 +14,46 @@
   a:focus-visible,
   input:focus-visible,
   select:focus-visible {
-    outline: 2px solid var(--accent-gold);
+    outline: 2px solid #F5B841;
     outline-offset: 2px;
   }
 }
 
-/* Range slider styling */
-input[type="range"].celestial-slider {
+/* Horizontal tactile scrubber / slider */
+input[type="range"].retro-slider {
   -webkit-appearance: none;
   appearance: none;
   background: transparent;
 }
 
-input[type="range"].celestial-slider::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.14);
+input[type="range"].retro-slider::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
 }
 
-input[type="range"].celestial-slider::-webkit-slider-thumb {
+input[type="range"].retro-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 16px;
-  height: 16px;
-  margin-top: -5px;
-  border-radius: 9999px;
-  background: var(--accent-gold);
-  border: 2px solid #0A0B14;
-  box-shadow: 0 0 0 2px rgba(232, 201, 126, 0.35);
-  transition: transform 150ms ease;
+  width: 13px;
+  height: 13px;
+  margin-top: -4px;
+  border-radius: 3px;
+  background: #F5B841;
+  border: 1.5px solid #10151E;
+  box-shadow: 0 0 8px rgba(245, 184, 65, 0.55);
 }
 
-input[type="range"].celestial-slider:hover::-webkit-slider-thumb {
-  transform: scale(1.12);
+input[type="range"].retro-slider::-moz-range-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
 }
 
-input[type="range"].celestial-slider::-moz-range-track {
-  height: 6px;
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.14);
-}
-
-input[type="range"].celestial-slider::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
-  border-radius: 9999px;
-  background: var(--accent-gold);
-  border: 2px solid #0A0B14;
+input[type="range"].retro-slider::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  background: #F5B841;
+  border: 1.5px solid #10151E;
 }
