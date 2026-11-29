@@ -1,3 +1,7 @@
+export type GameId = 'genshin' | 'hsr' | 'minecraft';
+
+export type GameFilter = 'all' | GameId;
+
 export type VocalType = 'lyrical' | 'choral' | 'instrumental';
 
 export type VocalFilter = 'all' | 'vocal' | 'lyrical' | 'choral' | 'instrumental';
@@ -39,6 +43,7 @@ export type FeatureKey = keyof AudioFeatures;
 
 export interface Track {
   id: string;
+  game?: GameId;
   title: string;
   altTitle?: string;
   albumId: string;
@@ -68,6 +73,7 @@ export interface Track {
 
 export interface Album {
   id: string;
+  game?: GameId;
   title: string;
   releaseDate?: string;
   group: string;
@@ -120,6 +126,7 @@ export interface UserTasteProfile {
   moodVectors: Record<MoodId, AudioFeatures>;
   moodWeights: Record<MoodId, number>;
   regionAffinity: Record<string, number>;
+  gameAffinity?: Record<GameId, number>;
   vocalTypeAffinity: Record<VocalType, number>;
   composerAffinity: Record<string, number>;
   albumAffinity: Record<string, number>;
@@ -174,6 +181,7 @@ export interface SavedPlaylist {
 }
 
 export interface AppSettings {
+  gameFilter?: GameFilter;
   activeMood: MoodId;
   vocalFilter: VocalFilter;
   energyOffset: number;

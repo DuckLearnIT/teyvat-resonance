@@ -27,6 +27,7 @@ import {
 import type {
   Album,
   AppSettings,
+  GameFilter,
   GeneratedPlaylist,
   InsertingTapeMeta,
   InteractionEvent,
@@ -127,6 +128,8 @@ interface AppState {
   showOsd: (label: string) => void;
 
   // Mood / Filter Controls
+  setGameFilter: (gameFilter: GameFilter) => void;
+  cycleGameFilter: () => void;
   setActiveMood: (moodId: MoodId) => void;
   setVocalFilter: (filter: VocalFilter) => void;
   setEnergyOffset: (offset: number) => void;
@@ -281,10 +284,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         .map(([r]) => r);
 
       const unplayable = new Set(persisted.settings.unplayableYoutubeIds);
+      const gFilter = persisted.settings.gameFilter ?? 'all';
       const preview = generateMoodPlaylist(
         tracks,
         {
           moodId: persisted.settings.activeMood,
+          gameFilter: gFilter,
           vocalFilter: persisted.settings.vocalFilter,
           energyOffset: persisted.settings.energyOffset,
           discoveryDial: persisted.settings.discoveryDial,
@@ -297,7 +302,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         persisted.profile,
         persisted.settings.activeMood,
         persisted.settings.vocalFilter,
-        unplayable
+        unplayable,
+        gFilter
       );
 
       // Start with an empty VCR deck on fresh boot unless user previously inserted a tape
@@ -435,6 +441,29 @@ export const useAppStore = create<AppState>((set, get) => ({
   setQueueDrawerOpen: (open) => set({ queueDrawerOpen: open }),
   setVideoPeekOpen: (open) => set({ videoPeekOpen: open }),
 
+  setGameFilter: (gameFilter) => {
+    playKnobClick(get().sfxEnabled);
+    const nextSettings = { ...get().settings, gameFilter };
+    set({ settings: nextSettings, shelfPage: 0 });
+    persistSettingsDebounced(nextSettings);
+    get().refreshMoodPreview();
+    get().refreshAutoMixes();
+    const osdMap: Record<GameFilter, string> = {
+      all: 'VŨ TRỤ: TẤT CẢ (GENSHIN • HSR • MINECRAFT)',
+      genshin: 'VŨ TRỤ: GENSHIN IMPACT',
+      hsr: 'VŨ TRỤ: HONKAI: STAR RAIL',
+      minecraft: 'VŨ TRỤ: MINECRAFT',
+    };
+    get().showOsd(osdMap[gameFilter]);
+  },
+
+  cycleGameFilter: () => {
+    const order: GameFilter[] = ['all', 'genshin', 'hsr', 'minecraft'];
+    const cur = get().settings.gameFilter ?? 'all';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    get().setGameFilter(next);
+  },
+
   setActiveMood: (moodId) => {
     const nextSettings = { ...get().settings, activeMood: moodId };
     set({ settings: nextSettings });
@@ -470,6 +499,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       tracks,
       {
         moodId: settings.activeMood,
+        gameFilter: settings.gameFilter ?? 'all',
         vocalFilter: settings.vocalFilter,
         energyOffset: settings.energyOffset,
         discoveryDial: settings.discoveryDial,
@@ -489,7 +519,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       tasteProfile,
       settings.activeMood,
       settings.vocalFilter,
-      new Set(settings.unplayableYoutubeIds)
+      new Set(settings.unplayableYoutubeIds),
+      settings.gameFilter ?? 'all'
     );
     set({ autoMixes: mixes });
   },
@@ -506,6 +537,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       state.tracks,
       {
         moodId,
+        gameFilter: nextSettings.gameFilter ?? 'all',
         vocalFilter: nextSettings.vocalFilter,
         energyOffset: nextSettings.energyOffset,
         discoveryDial: nextSettings.discoveryDial,

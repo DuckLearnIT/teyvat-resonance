@@ -14,10 +14,10 @@ import {
 import familyUrl from "../assets/poster-family.png";
 import rightUrl from "../assets/poster-right.png";
 import { MOOD_MAP, REGION_ACCENT_COLORS } from "../engine/moods";
-import { matchesVocalFilter } from "../engine/recommender";
+import { matchesGameFilter, matchesVocalFilter } from "../engine/recommender";
 import { useAppStore } from "../store/useAppStore";
 import type { ScoredTrack, Track, TvChannel, VocalFilter } from "../types/music";
-import { formatDuration, VOCAL_TYPE_META } from "../utils/format";
+import { formatDuration, GAME_META, VOCAL_TYPE_META } from "../utils/format";
 import { playHoverTick, playTapeGrab } from "../utils/vhsSfx";
 import { buildRoom, type Room, type VcrActionId, VCR_STATUS_RECT } from "./build";
 import { SCREEN_SHAPE } from "./crtMaterial";
@@ -65,6 +65,7 @@ interface ResolvedTapeSlot {
   badge: string;
   accent: string;
   vocalLabel: string;
+  brandHeader?: string;
   coverUrl?: string;
 }
 
@@ -311,11 +312,13 @@ export class RoomEngine {
 
   private getShelfSlots(): ResolvedTapeSlot[] {
     const st = useAppStore.getState();
+    const gFilter = st.settings.gameFilter ?? "all";
     const key = [
       st.tracks.length,
       st.queue.length,
       st.queue[0]?.track.id ?? "",
       st.previewMoodPlaylist?.id ?? "",
+      gFilter,
       st.settings.activeMood,
       st.settings.vocalFilter,
       st.shelfPage,
@@ -332,14 +335,23 @@ export class RoomEngine {
     const combined: Array<{ track: Track; matchPercent?: number }> = [];
 
     for (const item of primary) {
-      if (item.track.youtubeId && !seen.has(item.track.id)) {
+      if (
+        item.track.youtubeId &&
+        !seen.has(item.track.id) &&
+        matchesGameFilter(item.track, gFilter)
+      ) {
         seen.add(item.track.id);
         combined.push({ track: item.track, matchPercent: item.matchPercent });
       }
     }
 
     for (const t of st.tracks) {
-      if (t.youtubeId && !seen.has(t.id) && matchesVocalFilter(t, st.settings.vocalFilter)) {
+      if (
+        t.youtubeId &&
+        !seen.has(t.id) &&
+        matchesGameFilter(t, gFilter) &&
+        matchesVocalFilter(t, st.settings.vocalFilter)
+      ) {
         seen.add(t.id);
         combined.push({ track: t });
       }
@@ -347,7 +359,7 @@ export class RoomEngine {
 
     if (combined.length < 28) {
       for (const t of st.tracks) {
-        if (t.youtubeId && !seen.has(t.id)) {
+        if (t.youtubeId && !seen.has(t.id) && matchesGameFilter(t, gFilter)) {
           seen.add(t.id);
           combined.push({ track: t });
           if (combined.length >= 28) break;
@@ -364,16 +376,18 @@ export class RoomEngine {
       if (entry) {
         const { track, matchPercent } = entry;
         const vMeta = VOCAL_TYPE_META[track.vocalType];
+        const gMeta = GAME_META[track.game ?? "genshin"];
         slots.push({
           slotIndex: i,
           isMoodMixBox: false,
           track,
           matchPercent,
           title: track.title,
-          subtitle: `${track.album} • ${track.region}`,
+          subtitle: `[${gMeta.shortLabel}] ${track.album} • ${track.region}`,
           badge: `${vMeta.shortLabel}${matchPercent ? ` • ${matchPercent}% hợp gu` : ""} • Cầm kéo / Bấm đút băng`,
-          accent: REGION_ACCENT_COLORS[track.region] ?? "#49A5E8",
+          accent: REGION_ACCENT_COLORS[track.region] ?? gMeta.accentHex,
           vocalLabel: vMeta.shortLabel.toUpperCase(),
+          brandHeader: gMeta.cassetteBrand,
           coverUrl: track.coverUrl,
         });
       } else {
@@ -381,8 +395,8 @@ export class RoomEngine {
           slotIndex: i,
           isMoodMixBox: false,
           track: null,
-          title: `Băng HOYO-MiX #${i + 1}`,
-          subtitle: "Đang nạp kho băng Genshin Impact...",
+          title: `Băng OST #${i + 1}`,
+          subtitle: "Đang nạp kho băng Genshin • Star Rail • Minecraft...",
           badge: "VHS HI-FI",
           accent: "#49A5E8",
           vocalLabel: "VHS HI-FI",
@@ -471,6 +485,7 @@ export class RoomEngine {
       subtitle: drag.resolved.subtitle,
       accent: drag.resolved.accent,
       vocalLabel: drag.resolved.vocalLabel,
+      brandHeader: drag.resolved.brandHeader,
       coverUrl: drag.resolved.coverUrl,
     });
 
@@ -506,6 +521,7 @@ export class RoomEngine {
       subtitle: resolved.subtitle,
       accent: resolved.accent,
       vocalLabel: resolved.vocalLabel,
+      brandHeader: resolved.brandHeader,
       coverUrl: resolved.coverUrl,
     });
 

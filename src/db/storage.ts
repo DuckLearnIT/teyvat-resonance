@@ -34,6 +34,7 @@ const PROFILE_KEY = 'user-taste-profile';
 const SETTINGS_KEY = 'app-settings';
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  gameFilter: 'all',
   activeMood: 'chill',
   vocalFilter: 'all',
   energyOffset: 0,

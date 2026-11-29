@@ -1,4 +1,5 @@
 import type {
+  GameFilter,
   GeneratedPlaylist,
   MoodId,
   ScoredTrack,
@@ -9,11 +10,18 @@ import type {
   VocalFilter,
 } from '../types/music';
 import { getCurrentTimeSlot, MOOD_MAP, TIME_SLOT_CONFIG } from './moods';
-import { matchesVocalFilter, rankTracks, scoreTrack, trackSimilarity } from './recommender';
+import {
+  matchesGameFilter,
+  matchesVocalFilter,
+  rankTracks,
+  scoreTrack,
+  trackSimilarity,
+} from './recommender';
 import { getVocalPreferenceDistribution } from './tasteProfile';
 
 export interface PlaylistGenerationOptions {
   moodId: MoodId;
+  gameFilter?: GameFilter;
   vocalFilter: VocalFilter;
   energyOffset?: number;
   discoveryDial?: number;
@@ -135,10 +143,12 @@ function filterPlayablePool(
   profile: UserTasteProfile
 ): Track[] {
   const onlyPlayable = options.onlyPlayable ?? true;
+  const gFilter = options.gameFilter ?? 'all';
   return tracks.filter((t) => {
     if (onlyPlayable && !t.youtubeId) return false;
     if (t.youtubeId && options.unplayableYoutubeIds?.has(t.youtubeId)) return false;
     if (options.excludeTrackIds?.has(t.id)) return false;
+    if (!matchesGameFilter(t, gFilter)) return false;
     if (options.regionFilter && t.region !== options.regionFilter) return false;
     if (!matchesVocalFilter(t, options.vocalFilter)) return false;
     const stat = profile.trackStats[t.id];
@@ -153,21 +163,32 @@ export function generateMoodPlaylist(
   profile: UserTasteProfile
 ): GeneratedPlaylist {
   const count = options.count ?? 25;
+  const gFilter = options.gameFilter ?? 'all';
+  let effectiveVocalFilter = options.vocalFilter;
   let pool = filterPlayablePool(tracks, options, profile);
+
   if (pool.length === 0) {
-    // Fallback if disliked/filter exhausted everything
+    // Fallback within same game (e.g., Minecraft has 0 vocal tracks -> fall back to instrumental in Minecraft!)
     pool = tracks.filter(
       (t) =>
         (!options.onlyPlayable || Boolean(t.youtubeId)) &&
+        matchesGameFilter(t, gFilter) &&
         matchesVocalFilter(t, options.vocalFilter)
     );
+    if (pool.length === 0 && gFilter !== 'all') {
+      effectiveVocalFilter = 'all';
+      pool = tracks.filter(
+        (t) => (!options.onlyPlayable || Boolean(t.youtubeId)) && matchesGameFilter(t, gFilter)
+      );
+    }
   }
 
   const ranked = rankTracks(
     pool,
     {
       moodId: options.moodId,
-      vocalFilter: options.vocalFilter,
+      gameFilter: gFilter,
+      vocalFilter: effectiveVocalFilter,
       energyOffset: options.energyOffset,
       discoveryDial: options.discoveryDial,
       sessionSignals: options.sessionSignals,
@@ -180,7 +201,7 @@ export function generateMoodPlaylist(
   const moodDef = MOOD_MAP[options.moodId];
 
   return {
-    id: `pl-mood-${options.moodId}-${options.vocalFilter}`,
+    id: `pl-mood-${gFilter}-${options.moodId}-${options.vocalFilter}`,
     title: `${moodDef.name} Mix`,
     subtitle: `${moodDef.tagline} • ${sequenced.length} bản nhạc tuyển chọn theo gu của bạn`,
     kind: 'daily_mood',
@@ -246,16 +267,21 @@ export function generateAutoMixes(
   profile: UserTasteProfile,
   activeMood: MoodId,
   vocalFilter: VocalFilter,
-  unplayableYoutubeIds?: Set<string>
+  unplayableYoutubeIds?: Set<string>,
+  gameFilter: GameFilter = 'all'
 ): GeneratedPlaylist[] {
+  const scopedTracks =
+    gameFilter === 'all' ? tracks : tracks.filter((t) => matchesGameFilter(t, gameFilter));
+  const baseTracks = scopedTracks.length > 0 ? scopedTracks : tracks;
   const timeSlot: TimeSlot = getCurrentTimeSlot();
   const slotInfo = TIME_SLOT_CONFIG[timeSlot];
 
   // 1. Daily Mood Mix (using active mood & vocalFilter)
   const dailyMood = generateMoodPlaylist(
-    tracks,
+    baseTracks,
     {
       moodId: activeMood,
+      gameFilter,
       vocalFilter,
       discoveryDial: 0.32,
       count: 25,
@@ -264,23 +290,24 @@ export function generateAutoMixes(
     profile
   );
 
-  // 2. Discover Weekly ("Khám Phá Teyvat") — high novelty dial & prefers unplayed tracks
-  const discoverPool = tracks.filter(
+  // 2. Discover Weekly ("Khám Phá Đa Vũ Trụ")
+  const discoverPool = baseTracks.filter(
     (t) =>
       Boolean(t.youtubeId) &&
       !unplayableYoutubeIds?.has(t.youtubeId!) &&
       !profile.trackStats[t.id]?.disliked &&
       (profile.trackStats[t.id]?.playCount ?? 0) === 0
   );
-  const discoverSource = discoverPool.length >= 20 ? discoverPool : tracks.filter((t) => Boolean(t.youtubeId));
+  const discoverSource =
+    discoverPool.length >= 20 ? discoverPool : baseTracks.filter((t) => Boolean(t.youtubeId));
   const discoverRanked = rankTracks(
     discoverSource,
-    { moodId: activeMood, discoveryDial: 0.95 },
+    { moodId: activeMood, gameFilter, discoveryDial: 0.95 },
     profile
   );
   const discoverMix: GeneratedPlaylist = {
     id: 'pl-auto-discover',
-    title: 'Khám Phá Teyvat (Discover Mix)',
+    title: 'Khám Phá Đa Vũ Trụ (Discover Mix)',
     subtitle: 'Những viên ngọc ẩn bạn chưa từng nghe nhưng khớp với Taste DNA',
     kind: 'discover',
     moodId: activeMood,
@@ -289,19 +316,20 @@ export function generateAutoMixes(
     createdAt: Date.now(),
   };
 
-  // 3. Vocal Showcase ("Tuyển Tập Có Lời Cho Bạn") — respects learned lyrical vs choral ratio
+  // 3. Vocal Showcase ("Tuyển Tập Có Lời Cho Bạn")
   const vocalDist = getVocalPreferenceDistribution(profile);
   const vocalTotal = vocalDist.lyrical + vocalDist.choral;
   const lyricalTarget = Math.max(5, Math.min(18, Math.round(22 * (vocalDist.lyrical / vocalTotal))));
   const choralTarget = 22 - lyricalTarget;
 
+  const vocalSource = baseTracks.some((t) => t.hasVocals) ? baseTracks : tracks;
   const lyricalMix = generateMoodPlaylist(
-    tracks,
+    vocalSource,
     { moodId: activeMood, vocalFilter: 'lyrical', discoveryDial: 0.4, count: lyricalTarget, unplayableYoutubeIds },
     profile
   );
   const choralMix = generateMoodPlaylist(
-    tracks,
+    vocalSource,
     { moodId: 'dramatic', vocalFilter: 'choral', discoveryDial: 0.4, count: choralTarget, unplayableYoutubeIds },
     profile
   );
@@ -324,15 +352,15 @@ export function generateAutoMixes(
 
   // 4. Instrumental Focus Mix ("Không Lời Chuyên Sâu")
   const instMixRaw = generateMoodPlaylist(
-    tracks,
-    { moodId: 'focus', vocalFilter: 'instrumental', discoveryDial: 0.35, count: 25, unplayableYoutubeIds },
+    baseTracks,
+    { moodId: 'focus', gameFilter, vocalFilter: 'instrumental', discoveryDial: 0.35, count: 25, unplayableYoutubeIds },
     profile
   );
   const instMix: GeneratedPlaylist = {
     ...instMixRaw,
     id: 'pl-auto-instrumental',
-    title: 'Không Lời Chuyên Sâu',
-    subtitle: 'Nhạc giao hưởng & nhạc cụ mộc thuần túy giúp tập trung hoặc thư giãn sâu',
+    title: 'Không Lời Chuyên Sâu (Genshin • HSR • Minecraft)',
+    subtitle: 'Nhạc giao hưởng, piano C418 & nhạc cụ mộc giúp tập trung hoặc thư giãn sâu',
     kind: 'instrumental_focus',
   };
 
@@ -347,8 +375,8 @@ export function generateAutoMixes(
     }
   }
   const timeMixRaw = generateMoodPlaylist(
-    tracks,
-    { moodId: bestSlotMood, vocalFilter: 'all', discoveryDial: 0.4, count: 22, unplayableYoutubeIds },
+    baseTracks,
+    { moodId: bestSlotMood, gameFilter, vocalFilter: 'all', discoveryDial: 0.4, count: 22, unplayableYoutubeIds },
     profile
   );
   const timeMix: GeneratedPlaylist = {

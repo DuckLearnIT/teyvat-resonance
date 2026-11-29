@@ -238,4 +238,18 @@ export const REGION_ACCENT_COLORS: Record<string, string> = {
   'Event & Simulanka': '#E58BD8',
   'Character & Special': '#E8C97E',
   'Teyvat & Special': '#E8C97E',
+  // Honkai: Star Rail Worlds
+  'Astral Express': '#F0C76E',
+  'Herta Space Station': '#68C4F8',
+  'Jarilo-VI': '#92D3F5',
+  'Xianzhou Luofu': '#58D6A8',
+  Penacony: '#E38CE8',
+  Amphoreus: '#F29B58',
+  Planarcadia: '#A78BFF',
+  'Star Rail Special': '#E8B858',
+  // Minecraft Biomes & Dimensions
+  'Minecraft Overworld': '#6BD867',
+  'Minecraft Caves & Trial': '#52C4B8',
+  'Minecraft Nether & End': '#E86A58',
+  'Minecraft Aquatic & Special': '#58B4F5',
 };

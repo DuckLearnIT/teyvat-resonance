@@ -343,6 +343,7 @@ export interface CassetteLabelMeta {
   subtitle: string;
   accent: string;
   vocalLabel?: string;
+  brandHeader?: string;
   coverUrl?: string;
 }
 
@@ -1045,10 +1046,14 @@ export function buildRoom(posters: { family: Texture; right: Texture }): Room {
     fillRR(labelCtx, 22, 12, 980, 92, 12, "#dfe7ea");
     fillRR(labelCtx, 22, 12, 980, 34, 10, meta.accent || "#3a89c9");
     labelCtx.fillStyle = "#0b141a";
-    labelCtx.font = '800 21px "JetBrains Mono", Poppins, sans-serif';
+    labelCtx.font = '800 20px "JetBrains Mono", Poppins, sans-serif';
     labelCtx.textAlign = "center";
     labelCtx.textBaseline = "middle";
-    labelCtx.fillText("▲  INSERT THIS SIDE INTO VCR  •  HOYO-MiX E-180 HI-FI  ▲", 512, 29);
+    labelCtx.fillText(
+      `▲  INSERT INTO VCR  •  ${meta.brandHeader || "HOYO-MiX E-180 HI-FI"}  ▲`,
+      512,
+      29,
+    );
 
     labelCtx.fillStyle = "#1c2b33";
     labelCtx.font = '700 22px "Be Vietnam Pro", Poppins, sans-serif';

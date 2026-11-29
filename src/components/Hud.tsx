@@ -212,7 +212,7 @@ export function Hud({
       >
         {!tvBooted
           ? "OSPRODAndroid1.6.0_R7177857_S7177857_D7177857"
-          : "TEYVAT_RESONANCE • 1,989 HOYO-MiX VHS"}
+          : "GENSHIN • STAR RAIL • MINECRAFT • 2,798 VHS"}
       </p>
     </div>
   );

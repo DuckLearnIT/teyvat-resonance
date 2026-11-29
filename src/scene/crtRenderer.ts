@@ -5,7 +5,7 @@ import {
   MOODS,
   TIME_SLOT_CONFIG,
 } from "../engine/moods";
-import { matchesVocalFilter, scoreTrack } from "../engine/recommender";
+import { matchesGameFilter, matchesVocalFilter, scoreTrack } from "../engine/recommender";
 import {
   getVocalPreferenceDistribution,
   SIGNAL_LABELS_VI,
@@ -13,8 +13,8 @@ import {
 } from "../engine/tasteProfile";
 import { FEATURE_KEYS } from "../engine/vectorMath";
 import { useAppStore } from "../store/useAppStore";
-import type { AudioFeatures, MoodId, TvChannel, VocalFilter } from "../types/music";
-import { formatDuration, VOCAL_TYPE_META } from "../utils/format";
+import type { AudioFeatures, GameFilter, MoodId, TvChannel, VocalFilter } from "../types/music";
+import { formatDuration, GAME_META, VOCAL_TYPE_META } from "../utils/format";
 import { band, circle, fillRR, line, poly } from "./paint/draw";
 import { paintScreenUI, SCREEN_RECT } from "./paint/screenUI";
 
@@ -46,6 +46,7 @@ export class CrtScreenController {
   hits: CrtHitRegion[] = [];
   hoveredHitId: string | null = null;
   librarySubTab: LibrarySubTab = "tracks";
+  libraryGame: GameFilter = "all";
   libraryRegionIdx = 0; // 0 = all
   libraryVocal: VocalFilter = "all";
   libraryOffset = 0;
@@ -241,9 +242,9 @@ export class CrtScreenController {
     line(c, 628, 250, 1368, 250, "#102838", 2);
 
     const tabs: Array<[TvChannel, string, string]> = [
-      ["mood", "CH-01 MOOD", "Mở màn hình Chọn Mood (CH-01)"],
+      ["mood", "CH-01 MOOD", "Mở màn hình Chọn Mood & Game (CH-01)"],
       ["player", "CH-02 XEM BĂNG", "Mở màn hình Đang Phát (CH-02)"],
-      ["library", "CH-03 KHO 1989", "Mở Kho Băng 1.989 bài (CH-03)"],
+      ["library", "CH-03 KHO BĂNG", "Mở Kho Băng 2.798 bài: Genshin, Star Rail & Minecraft (CH-03)"],
       ["dna", "CH-04 AI DNA", "Mở Thuật toán học gu Taste DNA (CH-04)"],
     ];
 
@@ -348,29 +349,68 @@ export class CrtScreenController {
   private renderMoodScreen(c: CanvasRenderingContext2D) {
     const st = useAppStore.getState();
     const { activeMood, vocalFilter, energyOffset, discoveryDial } = st.settings;
+    const gameFilter: GameFilter = st.settings.gameFilter ?? "all";
+
+    // Count tracks per game for the 4-pill Universe Bar
+    let cntGen = 0;
+    let cntHsr = 0;
+    let cntMc = 0;
+    for (const t of st.tracks) {
+      const g = t.game ?? "genshin";
+      if (g === "hsr") cntHsr++;
+      else if (g === "minecraft") cntMc++;
+      else cntGen++;
+    }
 
     c.textAlign = "left";
     c.textBaseline = "middle";
-    c.font = `800 13px ${FONT_UI}`;
-    c.fillStyle = "#c8dae2";
-    c.fillText("1. CHỌN TÂM TRẠNG HÔM NAY TRÊN MÀN HÌNH TV", 670, 268);
+    c.font = `800 11px ${FONT_UI}`;
+    c.fillStyle = "#9cb6c3";
+    c.fillText("VŨ TRỤ:", 670, 269);
 
-    c.textAlign = "right";
-    c.font = `600 11px ${FONT_UI}`;
-    c.fillStyle = "#8aa5b2";
-    c.fillText(`${st.tracks.length} bản nhạc HOYO-MiX`, 1326, 268);
+    const gamePills: Array<[GameFilter, string, string]> = [
+      ["all", `★ Tất cả (${st.tracks.length})`, "#d6a44a"],
+      ["genshin", `✦ Genshin (${cntGen})`, "#56B4F5"],
+      ["hsr", `❖ Star Rail (${cntHsr})`, "#E8B858"],
+      ["minecraft", `▣ Minecraft (${cntMc})`, "#6BD867"],
+    ];
+
+    let gxPill = 724;
+    for (const [gf, lbl, accent] of gamePills) {
+      const pw = gf === "all" ? 144 : gf === "genshin" ? 150 : gf === "hsr" ? 150 : 134;
+      const active = gameFilter === gf;
+      const hot = this.isHot(`gf-${gf}`);
+      fillRR(
+        c,
+        gxPill,
+        256,
+        pw,
+        25,
+        6,
+        active ? accent : hot ? "#24475d" : "#152b39",
+      );
+      this.strokeHotRR(c, gxPill, 256, pw, 25, 6, hot && !active, accent, 1.5);
+      c.textAlign = "center";
+      c.font = `700 10.5px ${FONT_UI}`;
+      c.fillStyle = active ? "#0d1a22" : hot ? "#eef6fa" : "#b9ced8";
+      c.fillText(lbl, gxPill + pw / 2, 269);
+      this.addHit(`gf-${gf}`, gxPill, 256, pw, 25, `Chọn nhạc: ${lbl}`, () =>
+        st.setGameFilter(gf),
+      );
+      gxPill += pw + 8;
+    }
 
     // 2x4 Mood Grid
     const tileW = 156;
-    const tileH = 74;
+    const tileH = 69;
     const gapX = 10.6;
-    const gapY = 9;
+    const gapY = 8;
 
     MOODS.forEach((m, i) => {
       const col = i % 4;
       const row = Math.floor(i / 4);
       const x = 670 + col * (tileW + gapX);
-      const y = 284 + row * (tileH + gapY);
+      const y = 290 + row * (tileH + gapY);
       const selected = activeMood === m.id;
       const hot = this.isHot(`mood-${m.id}`);
 
@@ -390,37 +430,40 @@ export class CrtScreenController {
       c.roundRect(x, ty, tileW, tileH, 8);
       c.stroke();
 
-      this.drawMoodGlyph(c, m.id, x + 20, ty + 22, selected ? "#e7be6c" : m.accentHex);
+      this.drawMoodGlyph(c, m.id, x + 20, ty + 20, selected ? "#e7be6c" : m.accentHex);
 
       if (selected) {
-        circle(c, x + tileW - 14, ty + 16, 4, "#e7be6c");
+        circle(c, x + tileW - 14, ty + 15, 4, "#e7be6c");
       }
 
       c.textAlign = "left";
-      c.font = `700 12px ${FONT_UI}`;
+      c.font = `700 11.5px ${FONT_UI}`;
       c.fillStyle = selected || hot ? "#eef6fa" : "#bfd0d8";
-      c.fillText(this.clipText(c, m.name, tileW - 18), x + 10, ty + 46);
+      c.fillText(this.clipText(c, m.name, tileW - 18), x + 10, ty + 43);
 
-      c.font = `500 10px ${FONT_UI}`;
+      c.font = `500 9.5px ${FONT_UI}`;
       c.fillStyle = hot ? "#9cb8c6" : "#7e98a6";
-      c.fillText(this.clipText(c, m.tagline, tileW - 18), x + 10, ty + 62);
+      c.fillText(this.clipText(c, m.tagline, tileW - 18), x + 10, ty + 58);
 
       this.addHit(`mood-${m.id}`, x, y, tileW, tileH, `Chọn Mood: ${m.name}`, () =>
         st.setActiveMood(m.id),
       );
     });
 
-    // Vocal 2-Tier Selector Box
+    // Vocal 2-Tier Selector Box (counts scoped to active gameFilter!)
     fillRR(c, 670, 448, 656, 76, 8, "#152936");
     c.textAlign = "left";
     c.font = `700 11.5px ${FONT_UI}`;
     c.fillStyle = "#9cb4c0";
     c.fillText("2. LOẠI BĂNG:", 684, 469);
 
+    let scopedTotal = 0;
     let vocalCount = 0;
     let lyricalCount = 0;
     let choralCount = 0;
     for (const t of st.tracks) {
+      if (!matchesGameFilter(t, gameFilter)) continue;
+      scopedTotal++;
       if (t.vocalType === "lyrical") {
         lyricalCount++;
         vocalCount++;
@@ -429,14 +472,14 @@ export class CrtScreenController {
         vocalCount++;
       }
     }
-    const instCount = st.tracks.length - vocalCount;
+    const instCount = scopedTotal - vocalCount;
     const isVocalGroup =
       vocalFilter === "vocal" || vocalFilter === "lyrical" || vocalFilter === "choral";
 
     const mainButtons: Array<[string, string, boolean, () => void]> = [
       [
         "vf-all",
-        `Tất cả (${st.tracks.length})`,
+        `Tất cả (${scopedTotal})`,
         vocalFilter === "all",
         () => st.setVocalFilter("all"),
       ],
@@ -747,7 +790,7 @@ export class CrtScreenController {
       c.fillText(
         this.clipText(
           c,
-          `${vocalMeta.shortLabel} • ${track.region} • ${activeScored ? `${activeScored.matchPercent}% hợp gu` : track.album}`,
+          `[${GAME_META[track.game ?? "genshin"].shortLabel}] ${vocalMeta.shortLabel} • ${track.region} • ${activeScored ? `${activeScored.matchPercent}% hợp gu` : track.album}`,
           265,
         ),
         680,
@@ -851,7 +894,7 @@ export class CrtScreenController {
     c.fillText(
       this.clipText(
         c,
-        `${vocalMeta.label} • ${track.region} • ${track.album}`,
+        `[${GAME_META[track.game ?? "genshin"].shortLabel}] ${vocalMeta.label} • ${track.region} • ${track.album}`,
         455,
       ),
       850,
@@ -999,11 +1042,18 @@ export class CrtScreenController {
   private renderLibraryScreen(c: CanvasRenderingContext2D) {
     const st = useAppStore.getState();
 
+    const playableCount = st.tracks.filter(
+      (t) => Boolean(t.youtubeId) && matchesGameFilter(t, this.libraryGame),
+    ).length;
+    const scopedAlbumCount = st.albums.filter(
+      (a) => this.libraryGame === "all" || (a.game ?? "genshin") === this.libraryGame,
+    ).length;
+
     // Sub-tabs
     const subTabs: Array<[LibrarySubTab, string]> = [
-      ["tracks", "BĂNG LẺ (1915)"],
+      ["tracks", `BĂNG LẺ (${playableCount})`],
       ["mixes", "5 AUTO MIX"],
-      ["albums", `ALBUM (${st.albums.length})`],
+      ["albums", `ALBUM (${scopedAlbumCount})`],
       ["saved", `ĐÃ LƯU (${st.savedPlaylists.length})`],
     ];
     let tx = 670;
@@ -1012,6 +1062,7 @@ export class CrtScreenController {
       const active = this.librarySubTab === id;
       const hot = this.isHot(`ltab-${id}`);
       fillRR(c, tx, 260, w, 26, 6, active ? "#3979a8" : hot ? "#214054" : "#162c3a");
+      this.strokeHotRR(c, tx, 260, w, 26, 6, hot && !active, "#7ec8f2", 1.4);
       c.textAlign = "center";
       c.font = `700 11px ${FONT_UI}`;
       c.fillStyle = active ? "#eef6fa" : "#a9c0cb";
@@ -1024,37 +1075,74 @@ export class CrtScreenController {
       tx += w + 8;
     }
 
+    const scopedRegions = Array.from(
+      new Set(
+        st.tracks
+          .filter((t) => matchesGameFilter(t, this.libraryGame))
+          .map((t) => t.region),
+      ),
+    );
+    const allRegions = ["Tất cả vùng", ...scopedRegions];
+    const activeReg = allRegions[this.libraryRegionIdx % allRegions.length] ?? "Tất cả vùng";
+
     if (this.librarySubTab === "tracks" || this.librarySubTab === "albums") {
-      // Search Box + Region Cycler
+      // Search Box (670..958) + Game Filter (964..1084) + Region Cycler (1090..1208) + Vocal Cycler (1214..1326)
       const sHot = this.isHot("lib-search");
-      fillRR(c, 670, 294, 340, 28, 6, st.searchInputOpen || sHot ? "#102330" : "#0e1d27");
-      c.strokeStyle = st.searchInputOpen ? "#d6a44a" : "#27475b";
+      fillRR(c, 670, 294, 288, 28, 6, st.searchInputOpen || sHot ? "#102330" : "#0e1d27");
+      c.strokeStyle = st.searchInputOpen ? "#d6a44a" : sHot ? "#58b4f5" : "#27475b";
       c.lineWidth = 1.4;
-      c.strokeRect(670, 294, 340, 28);
+      c.strokeRect(670, 294, 288, 28);
       c.textAlign = "left";
-      c.font = `600 11px ${FONT_UI}`;
+      c.font = `600 10.5px ${FONT_UI}`;
       c.fillStyle = st.libraryQuery ? "#dce9ef" : "#708c9a";
       c.fillText(
         this.clipText(
           c,
-          st.libraryQuery ? `Tìm: ${st.libraryQuery}` : "Bấm để gõ tìm bài hát, ca sĩ, vùng đất...",
-          316,
+          st.libraryQuery ? `Tìm: ${st.libraryQuery}` : "Tìm bài, Sweden, Wildfire, C418...",
+          268,
         ),
-        682,
+        680,
         308.5,
       );
-      this.addHit("lib-search", 670, 294, 340, 28, "Gõ từ khóa tìm kiếm", () =>
+      this.addHit("lib-search", 670, 294, 288, 28, "Gõ từ khóa tìm kiếm", () =>
         st.setSearchInputOpen(true),
       );
 
-      const allRegions = ["Tất cả vùng", ...st.regions];
-      const regName = allRegions[this.libraryRegionIdx % allRegions.length] ?? "Tất cả vùng";
-      const rHot = this.isHot("lib-region");
-      fillRR(c, 1018, 294, 152, 28, 6, rHot ? "#234358" : "#162c3a");
+      // Game Universe Cycler Pill
+      const gameOrder: GameFilter[] = ["all", "genshin", "hsr", "minecraft"];
+      const gameLabels: Record<GameFilter, string> = {
+        all: "Game: Tất cả",
+        genshin: "✦ Genshin",
+        hsr: "❖ Star Rail",
+        minecraft: "▣ Minecraft",
+      };
+      const gHot = this.isHot("lib-game");
+      const gAccent =
+        this.libraryGame === "all"
+          ? "#d6a44a"
+          : GAME_META[this.libraryGame].accentHex;
+      fillRR(c, 964, 294, 120, 28, 6, gHot ? "#24475e" : "#162c3a");
+      this.strokeHotRR(c, 964, 294, 120, 28, 6, gHot || this.libraryGame !== "all", gAccent, 1.4);
       c.textAlign = "center";
+      c.font = `700 10.5px ${FONT_UI}`;
+      c.fillStyle = gAccent;
+      c.fillText(gameLabels[this.libraryGame], 1024, 308.5);
+      this.addHit("lib-game", 964, 294, 120, 28, "Đổi lọc Game (Genshin / HSR / Minecraft)", () => {
+        this.libraryGame =
+          gameOrder[(gameOrder.indexOf(this.libraryGame) + 1) % gameOrder.length];
+        this.libraryRegionIdx = 0;
+        this.libraryOffset = 0;
+        this.onNeedRedraw();
+      });
+
+      const rHot = this.isHot("lib-region");
+      fillRR(c, 1090, 294, 118, 28, 6, rHot ? "#234358" : "#162c3a");
+      this.strokeHotRR(c, 1090, 294, 118, 28, 6, rHot, "#7ec8f2", 1.4);
+      c.textAlign = "center";
+      c.font = `600 10.5px ${FONT_UI}`;
       c.fillStyle = "#bfd2da";
-      c.fillText(this.clipText(c, regName, 138), 1094, 308.5);
-      this.addHit("lib-region", 1018, 294, 152, 28, "Đổi lọc Vùng đất", () => {
+      c.fillText(this.clipText(c, activeReg, 108), 1149, 308.5);
+      this.addHit("lib-region", 1090, 294, 118, 28, "Đổi lọc Vùng đất / Hành tinh", () => {
         this.libraryRegionIdx = (this.libraryRegionIdx + 1) % allRegions.length;
         this.libraryOffset = 0;
         this.onNeedRedraw();
@@ -1069,10 +1157,12 @@ export class CrtScreenController {
         instrumental: "Không lời",
       };
       const vHot = this.isHot("lib-vf");
-      fillRR(c, 1178, 294, 148, 28, 6, vHot ? "#234358" : "#162c3a");
+      fillRR(c, 1214, 294, 112, 28, 6, vHot ? "#234358" : "#162c3a");
+      this.strokeHotRR(c, 1214, 294, 112, 28, 6, vHot, "#e0b35c", 1.4);
+      c.font = `700 10.5px ${FONT_UI}`;
       c.fillStyle = "#e0b35c";
-      c.fillText(vfLabels[this.libraryVocal], 1252, 308.5);
-      this.addHit("lib-vf", 1178, 294, 148, 28, "Đổi lọc Có lời / Không lời", () => {
+      c.fillText(vfLabels[this.libraryVocal], 1270, 308.5);
+      this.addHit("lib-vf", 1214, 294, 112, 28, "Đổi lọc Có lời / Không lời", () => {
         this.libraryVocal = vfOrder[(vfOrder.indexOf(this.libraryVocal) + 1) % vfOrder.length];
         this.libraryOffset = 0;
         this.onNeedRedraw();
@@ -1080,16 +1170,16 @@ export class CrtScreenController {
     }
 
     const q = st.libraryQuery.trim().toLowerCase();
-    const allRegions = ["Tất cả vùng", ...st.regions];
-    const activeReg = allRegions[this.libraryRegionIdx % allRegions.length];
 
     if (this.librarySubTab === "tracks") {
       const list = st.tracks.filter((t) => {
         if (!t.youtubeId) return false;
+        if (!matchesGameFilter(t, this.libraryGame)) return false;
         if (!matchesVocalFilter(t, this.libraryVocal)) return false;
         if (activeReg && activeReg !== "Tất cả vùng" && t.region !== activeReg) return false;
         if (q) {
-          const hay = `${t.title} ${t.altTitle ?? ""} ${t.album} ${t.region} ${t.vocalists.join(" ")}`.toLowerCase();
+          const gLabel = GAME_META[t.game ?? "genshin"].label;
+          const hay = `${t.title} ${t.altTitle ?? ""} ${t.album} ${t.region} ${gLabel} ${t.composers.join(" ")} ${t.vocalists.join(" ")}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -1104,8 +1194,9 @@ export class CrtScreenController {
         const ry = 332 + i * 45;
         const isCur = st.currentTrack?.id === t.id;
         const hot = this.isHot(`trk-${t.id}`);
+        const gMeta = GAME_META[t.game ?? "genshin"];
         fillRR(c, 670, ry, 616, 40, 6, isCur ? "#254962" : hot ? "#214258" : "#142734");
-        this.strokeHotRR(c, 670, ry, 616, 40, 6, hot, "#7fe2b0", 1.5);
+        this.strokeHotRR(c, 670, ry, 616, 40, 6, hot, gMeta.accentHex, 1.5);
         c.textAlign = "left";
         c.font = `700 12px ${FONT_UI}`;
         c.fillStyle = isCur ? "#e7be6c" : hot ? "#f0f8fc" : "#d0e0e7";
@@ -1115,8 +1206,8 @@ export class CrtScreenController {
         c.fillText(
           this.clipText(
             c,
-            `${VOCAL_TYPE_META[t.vocalType].shortLabel} • ${t.region} • ${t.album}`,
-            380,
+            `[${gMeta.shortLabel}] ${VOCAL_TYPE_META[t.vocalType].shortLabel} • ${t.region} • ${t.album}`,
+            395,
           ),
           684,
           ry + 30,
@@ -1195,6 +1286,7 @@ export class CrtScreenController {
 
     if (this.librarySubTab === "albums") {
       const albs = st.albums.filter((a) => {
+        if (this.libraryGame !== "all" && (a.game ?? "genshin") !== this.libraryGame) return false;
         if (activeReg && activeReg !== "Tất cả vùng" && a.primaryRegion !== activeReg) return false;
         if (q && !`${a.title} ${a.primaryRegion}`.toLowerCase().includes(q)) return false;
         return true;
@@ -1205,7 +1297,9 @@ export class CrtScreenController {
       albs.slice(offset, offset + pageSize).forEach((alb, i) => {
         const ry = 332 + i * 45;
         const hot = this.isHot(`alb-${alb.id}`);
+        const gMeta = GAME_META[alb.game ?? "genshin"];
         fillRR(c, 670, ry, 616, 40, 6, hot ? "#203e52" : "#142734");
+        this.strokeHotRR(c, 670, ry, 616, 40, 6, hot, gMeta.accentHex, 1.5);
         c.textAlign = "left";
         c.font = `700 12px ${FONT_UI}`;
         c.fillStyle = "#d5e4ea";
@@ -1213,7 +1307,7 @@ export class CrtScreenController {
         c.font = `500 10px ${FONT_UI}`;
         c.fillStyle = "#829eab";
         c.fillText(
-          `${alb.primaryRegion} • ${alb.trackCount} bài (${alb.vocalCount} có lời)`,
+          `[${gMeta.shortLabel}] ${alb.primaryRegion} • ${alb.trackCount} bài (${alb.vocalCount} có lời)`,
           684,
           ry + 30,
         );

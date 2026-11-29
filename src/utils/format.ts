@@ -1,6 +1,33 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import type { TrackContext, VocalType } from '../types/music';
+import type { GameId, TrackContext, VocalType } from '../types/music';
+
+export const GAME_META: Record<
+  GameId,
+  { id: GameId; label: string; shortLabel: string; cassetteBrand: string; accentHex: string }
+> = {
+  genshin: {
+    id: 'genshin',
+    label: 'Genshin Impact',
+    shortLabel: 'Genshin',
+    cassetteBrand: 'HOYO-MiX • GENSHIN IMPACT VHS',
+    accentHex: '#56B4F5',
+  },
+  hsr: {
+    id: 'hsr',
+    label: 'Honkai: Star Rail',
+    shortLabel: 'Star Rail',
+    cassetteBrand: 'HOYO-MiX • ASTRAL EXPRESS VHS',
+    accentHex: '#E8B858',
+  },
+  minecraft: {
+    id: 'minecraft',
+    label: 'Minecraft',
+    shortLabel: 'Minecraft',
+    cassetteBrand: 'C418 / MOJANG • MINECRAFT VHS',
+    accentHex: '#6BD867',
+  },
+};
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));

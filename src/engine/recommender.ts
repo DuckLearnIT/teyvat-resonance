@@ -1,5 +1,6 @@
 import type {
   AudioFeatures,
+  GameFilter,
   MoodId,
   ScoreBreakdown,
   ScoredTrack,
@@ -9,6 +10,7 @@ import type {
   UserTasteProfile,
   VocalFilter,
 } from '../types/music';
+import { GAME_META } from '../utils/format';
 import { getCurrentTimeSlot, MOOD_MAP } from './moods';
 import { SIGNAL_WEIGHTS } from './tasteProfile';
 import {
@@ -22,6 +24,7 @@ import {
 
 export interface ScoringContext {
   moodId: MoodId;
+  gameFilter?: GameFilter;
   vocalFilter?: VocalFilter;
   energyOffset?: number; // -0.35 to +0.35
   discoveryDial?: number; // 0 to 1
@@ -29,6 +32,11 @@ export interface ScoringContext {
   sessionSignals?: SessionSignal[];
   seedFeatures?: AudioFeatures;
   now?: number;
+}
+
+export function matchesGameFilter(track: Track, gameFilter: GameFilter = 'all'): boolean {
+  if (!gameFilter || gameFilter === 'all') return true;
+  return (track.game ?? 'genshin') === gameFilter;
 }
 
 export function matchesVocalFilter(track: Track, filter: VocalFilter): boolean {
@@ -110,6 +118,8 @@ export function scoreTrack(
   const tasteSim = userTasteRaw * profile.confidence;
 
   // 3. Categorical Metadata Affinity (-1..1 mapped toward 0..1 contribution)
+  const gameId = track.game ?? 'genshin';
+  const gameAff = normalizeAffinity(profile.gameAffinity?.[gameId] ?? 0, 5);
   const regAff = normalizeAffinity(profile.regionAffinity[track.region] ?? 0, 5);
   const vocAff = normalizeAffinity(profile.vocalTypeAffinity[track.vocalType] ?? 0, 5);
   const compMax =
@@ -122,7 +132,13 @@ export function scoreTrack(
     profile.timeSlotMoodPriors[timeSlot]?.[track.primaryMood] ?? 0,
     4
   );
-  const metaRaw = 0.35 * regAff + 0.3 * vocAff + 0.15 * compAff + 0.1 * albAff + 0.1 * slotPrior;
+  const metaRaw =
+    0.28 * regAff +
+    0.27 * vocAff +
+    0.15 * gameAff +
+    0.12 * compAff +
+    0.09 * albAff +
+    0.09 * slotPrior;
   const metaAffinity = ((metaRaw + 1) / 2) * profile.confidence;
 
   // 4. Real-time Session Momentum (-1..1)
@@ -201,7 +217,7 @@ export function scoreTrack(
     }
   }
   if (playCount === 0 && discoveryDial >= 0.25 && reasons.length < 3) {
-    reasons.push('Khám phá mới từ Teyvat');
+    reasons.push(`Khám phá mới từ ${GAME_META[gameId].shortLabel}`);
   }
   if (sessionMomentum >= 0.35 && reasons.length < 3) {
     reasons.push('Nối tiếp mạch cảm xúc vừa nghe');
@@ -234,7 +250,10 @@ export function rankTracks(
   profile: UserTasteProfile
 ): ScoredTrack[] {
   const filter = context.vocalFilter ?? 'all';
-  const filtered = tracks.filter((t) => matchesVocalFilter(t, filter));
+  const gFilter = context.gameFilter ?? 'all';
+  const filtered = tracks.filter(
+    (t) => matchesGameFilter(t, gFilter) && matchesVocalFilter(t, filter)
+  );
   const scored = filtered.map((t) => scoreTrack(t, context, profile));
   scored.sort((a, b) => b.score - a.score);
   return scored;
