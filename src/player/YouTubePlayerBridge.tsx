@@ -1,6 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { useAppStore } from '../store/useAppStore';
-import { cn } from '../utils/format';
+import { type RefObject, useEffect, useRef } from "react";
+import { useAppStore } from "../store/useAppStore";
 
 declare global {
   interface Window {
@@ -17,7 +16,7 @@ declare global {
             onStateChange?: (e: { data: number; target: YTPlayerInstance }) => void;
             onError?: (e: { data: number }) => void;
           };
-        }
+        },
       ) => YTPlayerInstance;
       PlayerState?: {
         UNSTARTED: number;
@@ -50,7 +49,7 @@ interface YTPlayerInstance {
 let ytApiPromise: Promise<void> | null = null;
 
 function ensureYouTubeApi(): Promise<void> {
-  if (typeof window === 'undefined') return Promise.resolve();
+  if (typeof window === "undefined") return Promise.resolve();
   if (window.YT?.Player) return Promise.resolve();
   if (ytApiPromise) return ytApiPromise;
 
@@ -62,8 +61,8 @@ function ensureYouTubeApi(): Promise<void> {
     };
     const existing = document.querySelector('script[src*="youtube.com/iframe_api"]');
     if (!existing) {
-      const tag = document.createElement('script');
-      tag.src = 'https://www.youtube.com/iframe_api';
+      const tag = document.createElement("script");
+      tag.src = "https://www.youtube.com/iframe_api";
       tag.async = true;
       document.head.appendChild(tag);
     }
@@ -72,7 +71,11 @@ function ensureYouTubeApi(): Promise<void> {
   return ytApiPromise;
 }
 
-export function YouTubePlayerBridge({ visible }: { visible: boolean }) {
+export function YouTubePlayerBridge({
+  viewportRef,
+}: {
+  viewportRef: RefObject<HTMLDivElement | null>;
+}) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const readyRef = useRef(false);
@@ -92,7 +95,6 @@ export function YouTubePlayerBridge({ visible }: { visible: boolean }) {
   const prevTrack = useAppStore((s) => s.prevTrack);
   const handleYoutubeError = useAppStore((s) => s.handleYoutubeError);
 
-  // Initialize YT.Player once a valid youtubeId is available and keep mounted forever
   useEffect(() => {
     const firstVideoId = currentTrack?.youtubeId;
     if (playerRef.current || !firstVideoId) return;
@@ -105,8 +107,8 @@ export function YouTubePlayerBridge({ visible }: { visible: boolean }) {
       loadedVideoIdRef.current = activeVideoId;
 
       playerRef.current = new window.YT.Player(hostRef.current, {
-        width: '100%',
-        height: '100%',
+        width: "100%",
+        height: "100%",
         videoId: activeVideoId,
         playerVars: {
           autoplay: 0,
@@ -137,7 +139,7 @@ export function YouTubePlayerBridge({ visible }: { visible: boolean }) {
             } else if (e.data === PS.PAUSED) {
               setIsPlaying(false);
             } else if (e.data === PS.ENDED) {
-              nextTrack('auto_end');
+              nextTrack("auto_end");
             }
           },
           onError: () => {
@@ -147,7 +149,7 @@ export function YouTubePlayerBridge({ visible }: { visible: boolean }) {
               setIsPlaying(false);
               useAppStore
                 .getState()
-                .pushToast('Không thể kết nối luồng YouTube. Vui lòng kiểm tra mạng.', 'warn');
+                .pushToast("Không thể kết nối luồng YouTube. Vui lòng kiểm tra mạng.", "warn");
               return;
             }
             if (vid) {
@@ -163,7 +165,6 @@ export function YouTubePlayerBridge({ visible }: { visible: boolean }) {
     };
   }, [currentTrack?.youtubeId, handleYoutubeError, nextTrack, setIsPlaying]);
 
-  // Load new video ID whenever currentTrack changes
   useEffect(() => {
     const vid = currentTrack?.youtubeId ?? null;
     if (!readyRef.current || !playerRef.current || !vid) return;
@@ -177,7 +178,6 @@ export function YouTubePlayerBridge({ visible }: { visible: boolean }) {
     }
   }, [currentTrack?.id, currentTrack?.youtubeId, isPlaying]);
 
-  // Sync play / pause state
   useEffect(() => {
     if (!readyRef.current || !playerRef.current || !currentTrack?.youtubeId) return;
     const PS = window.YT?.PlayerState;
@@ -189,7 +189,6 @@ export function YouTubePlayerBridge({ visible }: { visible: boolean }) {
     }
   }, [isPlaying, currentTrack?.youtubeId]);
 
-  // Sync volume & mute
   useEffect(() => {
     if (!readyRef.current || !playerRef.current) return;
     playerRef.current.setVolume(volume);
@@ -197,7 +196,6 @@ export function YouTubePlayerBridge({ visible }: { visible: boolean }) {
     else playerRef.current.unMute();
   }, [volume, muted]);
 
-  // Sync manual seek requests
   useEffect(() => {
     if (seekTargetSec === null) return;
     if (readyRef.current && playerRef.current) {
@@ -206,7 +204,6 @@ export function YouTubePlayerBridge({ visible }: { visible: boolean }) {
     clearSeekTarget();
   }, [seekTargetSec, clearSeekTarget]);
 
-  // Progress ticker (250ms while playing)
   useEffect(() => {
     if (!isPlaying) return;
     const timer = window.setInterval(() => {
@@ -221,26 +218,22 @@ export function YouTubePlayerBridge({ visible }: { visible: boolean }) {
     return () => window.clearInterval(timer);
   }, [isPlaying, setProgress]);
 
-  // Browser Media Session integration (hardware media keys + OS now playing card)
   useEffect(() => {
-    if (!currentTrack || !('mediaSession' in navigator)) return;
+    if (!currentTrack || !("mediaSession" in navigator)) return;
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: currentTrack.title,
-        artist:
-          currentTrack.vocalists[0] ||
-          currentTrack.composers[0] ||
-          'HOYO-MiX',
+        artist: currentTrack.vocalists[0] || currentTrack.composers[0] || "HOYO-MiX",
         album: `${currentTrack.album} (${currentTrack.region})`,
         artwork: currentTrack.coverUrl
-          ? [{ src: currentTrack.coverUrl, sizes: '600x600', type: 'image/jpeg' }]
+          ? [{ src: currentTrack.coverUrl, sizes: "600x600", type: "image/jpeg" }]
           : [],
       });
-      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
-      navigator.mediaSession.setActionHandler('play', () => setIsPlaying(true));
-      navigator.mediaSession.setActionHandler('pause', () => setIsPlaying(false));
-      navigator.mediaSession.setActionHandler('previoustrack', () => prevTrack());
-      navigator.mediaSession.setActionHandler('nexttrack', () => nextTrack('manual'));
+      navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
+      navigator.mediaSession.setActionHandler("play", () => setIsPlaying(true));
+      navigator.mediaSession.setActionHandler("pause", () => setIsPlaying(false));
+      navigator.mediaSession.setActionHandler("previoustrack", () => prevTrack());
+      navigator.mediaSession.setActionHandler("nexttrack", () => nextTrack("manual"));
     } catch {
       // Ignore unsupported browser MediaSession hooks
     }
@@ -248,15 +241,21 @@ export function YouTubePlayerBridge({ visible }: { visible: boolean }) {
 
   return (
     <div
-      className={cn(
-        'absolute inset-0 bg-black transition-opacity duration-300',
-        visible
-          ? 'opacity-100 z-10 pointer-events-auto'
-          : 'opacity-0 z-0 pointer-events-none'
-      )}
-      aria-hidden={!visible}
+      ref={viewportRef}
+      style={{
+        position: "absolute",
+        left: "-9999px",
+        top: "-9999px",
+        width: "320px",
+        height: "180px",
+        opacity: 0,
+        pointerEvents: "none",
+        borderRadius: "4.5% / 6.5%",
+      }}
+      className="z-10 overflow-hidden bg-black shadow-inner"
     >
-      <div ref={hostRef} className="w-full h-full" />
+      <div ref={hostRef} className="h-full w-full" />
+      <div className="crt-mv-glass pointer-events-none absolute inset-0" />
     </div>
   );
 }

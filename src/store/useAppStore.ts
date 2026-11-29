@@ -67,12 +67,16 @@ interface AppState {
 
   // Navigation & Diegetic CRT / VHS UI
   activeTab: NavTab;
+  tvBooted: boolean;
   tvChannel: TvChannel;
   tvPower: boolean;
   crtScanlines: boolean;
   sfxEnabled: boolean;
   playerVisualMode: 'video' | 'deck';
   shelfMode: ShelfMode;
+  shelfPage: number;
+  libraryQuery: string;
+  searchInputOpen: boolean;
   insertingTape: InsertingTapeMeta | null;
   staticFlash: boolean;
   osdBanner: string | null;
@@ -103,6 +107,7 @@ interface AppState {
 
   // Lifecycle & Actions
   initApp: () => Promise<void>;
+  bootTvToMood: () => void;
   setActiveTab: (tab: NavTab) => void;
   setTvChannel: (channel: TvChannel) => void;
   cycleTvChannel: () => void;
@@ -112,6 +117,9 @@ interface AppState {
   toggleSfxEnabled: () => void;
   setPlayerVisualMode: (mode: 'video' | 'deck') => void;
   setShelfMode: (mode: ShelfMode) => void;
+  setShelfPage: (page: number) => void;
+  setLibraryQuery: (q: string) => void;
+  setSearchInputOpen: (open: boolean) => void;
   setQueueDrawerOpen: (open: boolean) => void;
   setVideoPeekOpen: (open: boolean) => void;
   pushToast: (message: string, tone?: ToastItem['tone']) => void;
@@ -203,12 +211,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   regions: [],
 
   activeTab: 'mood',
+  tvBooted: false,
   tvChannel: 'mood',
   tvPower: true,
   crtScanlines: true,
   sfxEnabled: true,
   playerVisualMode: 'video',
   shelfMode: 'queue',
+  shelfPage: 0,
+  libraryQuery: '',
+  searchInputOpen: false,
   insertingTape: null,
   staticFlash: false,
   osdBanner: null,
@@ -288,10 +300,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         unplayable
       );
 
-      // Restore last played track silently (paused) or first track of mood preview
+      // Start with an empty VCR deck on fresh boot unless user previously inserted a tape
       const restoredTrack =
         (persisted.settings.lastTrackId && tracksById[persisted.settings.lastTrackId]) ||
-        preview.tracks[0]?.track ||
         null;
 
       set({
@@ -332,15 +343,31 @@ export const useAppStore = create<AppState>((set, get) => ({
     }, 2200);
   },
 
+  bootTvToMood: () => {
+    playButtonPress(get().sfxEnabled);
+    set({
+      tvBooted: true,
+      tvChannel: 'mood',
+      activeTab: 'mood',
+      tvPower: true,
+      staticFlash: true,
+    });
+    window.clearTimeout(staticTimer);
+    staticTimer = window.setTimeout(() => set({ staticFlash: false }), 240);
+    get().showOsd('CH-01 • CHỌN MOOD');
+  },
+
   setActiveTab: (tab) => get().setTvChannel(tab),
 
   setTvChannel: (channel) => {
     playKnobClick(get().sfxEnabled);
     set({
+      tvBooted: true,
       tvChannel: channel,
       activeTab: channel,
       tvPower: true,
       staticFlash: true,
+      searchInputOpen: channel === 'library' ? get().searchInputOpen : false,
     });
     window.clearTimeout(staticTimer);
     staticTimer = window.setTimeout(() => set({ staticFlash: false }), 240);
@@ -398,8 +425,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setShelfMode: (shelfMode) => {
     playButtonPress(get().sfxEnabled);
-    set({ shelfMode });
+    set({ shelfMode, shelfPage: 0 });
   },
+
+  setShelfPage: (shelfPage) => set({ shelfPage: Math.max(0, shelfPage) }),
+  setLibraryQuery: (libraryQuery) => set({ libraryQuery }),
+  setSearchInputOpen: (searchInputOpen) => set({ searchInputOpen }),
 
   setQueueDrawerOpen: (open) => set({ queueDrawerOpen: open }),
   setVideoPeekOpen: (open) => set({ videoPeekOpen: open }),
@@ -507,6 +538,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       currentTime: 0,
       duration: first.durationSec,
       lastAdaptationNotice: null,
+      tvBooted: true,
       tvPower: true,
       tvChannel: 'player',
       activeTab: 'player',
@@ -536,6 +568,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     window.clearTimeout(staticTimer);
 
     set({
+      tvBooted: true,
       tvPower: true,
       tvChannel: 'player',
       activeTab: 'player',
@@ -570,6 +603,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     window.clearTimeout(staticTimer);
 
     set({
+      tvBooted: true,
       tvPower: true,
       tvChannel: 'player',
       activeTab: 'player',

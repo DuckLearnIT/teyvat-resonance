@@ -1,59 +1,147 @@
 @import "tailwindcss";
-@import "./styles/tokens.css";
+
+/* Self-hosted so the canvas painters never wait on the network. */
+@font-face {
+  font-family: "Poppins";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./assets/fonts/poppins-700.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Poppins";
+  font-weight: 800;
+  font-display: swap;
+  src: url("./assets/fonts/poppins-800.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Poppins";
+  font-weight: 900;
+  font-display: swap;
+  src: url("./assets/fonts/poppins-900.woff2") format("woff2");
+}
+/* Only the four glyphs of 信号连接 shown on the CRT. */
+@font-face {
+  font-family: "Noto Sans SC";
+  font-weight: 900;
+  font-display: swap;
+  src: url("./assets/fonts/noto-sans-sc-900-subset.woff2") format("woff2");
+  unicode-range: U+4FE1, U+53F7, U+63A5, U+8FDE;
+}
 
 @layer base {
-  button,
-  [role="button"],
-  a,
-  select,
-  input[type="range"] {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background: #0e1617;
+    overflow: hidden;
+  }
+
+  button {
     cursor: pointer;
   }
+}
 
-  button:focus-visible,
-  a:focus-visible,
-  input:focus-visible,
-  select:focus-visible {
-    outline: 2px solid #F5B841;
-    outline-offset: 2px;
+.room {
+  --u: 0.5;
+  font-family: "Be Vietnam Pro", Poppins, ui-sans-serif, system-ui, sans-serif;
+}
+
+/* HUD fades in with the scene. */
+.room .hud-btn,
+.room .press-to-play,
+.room .build-tag {
+  opacity: 0;
+  transition: opacity 600ms ease-out 300ms;
+}
+.room.is-ready .hud-btn,
+.room.is-ready .build-tag {
+  opacity: 1;
+}
+
+.hud-btn {
+  filter: drop-shadow(0 calc(var(--u) * 2px) calc(var(--u) * 3px) rgba(0, 0, 0, 0.45));
+  transition:
+    opacity 600ms ease-out 300ms,
+    transform 120ms ease-out,
+    filter 160ms ease-out;
+}
+.hud-btn:hover {
+  filter: brightness(1.35)
+    drop-shadow(0 calc(var(--u) * 2px) calc(var(--u) * 3px) rgba(0, 0, 0, 0.45));
+}
+.hud-btn:active {
+  transform: scale(0.93);
+}
+.hud-btn:focus-visible,
+.press-to-play:focus-visible {
+  outline: 2px solid #c9d6dc;
+  outline-offset: 3px;
+}
+
+.press-to-play {
+  transform: translateX(-50%);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
+  color: #d7d7d7;
+  text-shadow:
+    0 0 calc(var(--u) * 1.5px) rgba(0, 0, 0, 0.95),
+    0 calc(var(--u) * 2px) calc(var(--u) * 3px) rgba(0, 0, 0, 0.75),
+    0 0 calc(var(--u) * 6px) rgba(0, 0, 0, 0.45);
+  border-radius: 6px;
+}
+.room.is-ready .press-to-play {
+  opacity: 1;
+  animation: breathe 2.6s ease-in-out 1.2s infinite;
+}
+.room.is-ready .press-to-play.is-off {
+  opacity: 0.35;
+  animation: none;
+}
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
   }
 }
 
-/* Horizontal tactile scrubber / slider */
-input[type="range"].retro-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  background: transparent;
+.build-tag {
+  font-weight: 800;
+  line-height: 1;
+  color: #797979;
+  text-shadow:
+    calc(var(--u) * 1.2px) 0 0 #111,
+    calc(var(--u) * -1.2px) 0 0 #111,
+    0 calc(var(--u) * 1.2px) 0 #111,
+    0 calc(var(--u) * -1.2px) 0 #111,
+    calc(var(--u) * 1px) calc(var(--u) * 1px) 0 #111,
+    calc(var(--u) * -1px) calc(var(--u) * -1px) 0 #111,
+    calc(var(--u) * 1px) calc(var(--u) * -1px) 0 #111,
+    calc(var(--u) * -1px) calc(var(--u) * 1px) 0 #111;
 }
 
-input[type="range"].retro-slider::-webkit-slider-runnable-track {
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.16);
+/* Pillow-curved CRT glass glare overlay when watching live YouTube MV inside the 3D TV */
+.crt-mv-glass {
+  background:
+    radial-gradient(ellipse 14% 8% at 24% 16%, rgba(235, 250, 255, 0.22) 0%, transparent 100%),
+    radial-gradient(ellipse 16% 14% at 77% 52%, rgba(255, 190, 140, 0.18) 0%, transparent 100%),
+    repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0px,
+      rgba(0, 0, 0, 0) 2px,
+      rgba(0, 0, 0, 0.16) 3px,
+      rgba(0, 0, 0, 0.16) 4px
+    ),
+    radial-gradient(circle at 50% 50%, transparent 66%, rgba(0, 0, 0, 0.52) 100%);
+  box-shadow: inset 0 0 22px rgba(0, 0, 0, 0.85);
 }
 
-input[type="range"].retro-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 13px;
-  height: 13px;
-  margin-top: -4px;
-  border-radius: 3px;
-  background: #F5B841;
-  border: 1.5px solid #10151E;
-  box-shadow: 0 0 8px rgba(245, 184, 65, 0.55);
-}
-
-input[type="range"].retro-slider::-moz-range-track {
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.16);
-}
-
-input[type="range"].retro-slider::-moz-range-thumb {
-  width: 13px;
-  height: 13px;
-  border-radius: 3px;
-  background: #F5B841;
-  border: 1.5px solid #10151E;
+@media (prefers-reduced-motion: reduce) {
+  .room.is-ready .press-to-play {
+    animation: none;
+  }
 }
