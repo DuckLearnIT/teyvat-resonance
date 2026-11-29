@@ -95,19 +95,22 @@ export function YouTubePlayerBridge() {
   const handleYoutubeError = useAppStore((s) => s.handleYoutubeError);
   const setVideoPeekOpen = useAppStore((s) => s.setVideoPeekOpen);
 
-  // Initialize YT.Player once and keep mounted forever
+  // Initialize YT.Player once a valid youtubeId is available and keep mounted forever
   useEffect(() => {
+    const firstVideoId = currentTrack?.youtubeId;
+    if (playerRef.current || !firstVideoId) return;
+
     let cancelled = false;
     ensureYouTubeApi().then(() => {
       if (cancelled || !hostRef.current || playerRef.current || !window.YT?.Player) return;
 
-      const initialVideoId = useAppStore.getState().currentTrack?.youtubeId ?? '';
-      loadedVideoIdRef.current = initialVideoId || null;
+      const activeVideoId = useAppStore.getState().currentTrack?.youtubeId || firstVideoId;
+      loadedVideoIdRef.current = activeVideoId;
 
       playerRef.current = new window.YT.Player(hostRef.current, {
         width: '100%',
         height: '100%',
-        videoId: initialVideoId || undefined,
+        videoId: activeVideoId,
         playerVars: {
           autoplay: 0,
           controls: 1,
@@ -161,7 +164,7 @@ export function YouTubePlayerBridge() {
     return () => {
       cancelled = true;
     };
-  }, [handleYoutubeError, nextTrack, setIsPlaying]);
+  }, [currentTrack?.youtubeId, handleYoutubeError, nextTrack, setIsPlaying]);
 
   // Load new video ID whenever currentTrack changes
   useEffect(() => {
