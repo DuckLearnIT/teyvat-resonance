@@ -214,3 +214,106 @@ export function paintVcr() {
   grain(c, x0, y0, x1 - x0, y1 - y0, 0.07);
   return L;
 }
+
+export interface VcrCapSpec {
+  action:
+    | "power"
+    | "prev"
+    | "next"
+    | "shuffle"
+    | "eject"
+    | "play"
+    | "like"
+    | "dislike"
+    | "radio"
+    | "mode";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  r: number;
+  face: string;
+  glyph: string;
+}
+
+export const VCR_CAP_SPECS: VcrCapSpec[] = [
+  { action: "power", x: 705, y: 887, w: 78, h: 53, r: 2.5, face: "#162625", glyph: "" },
+  { action: "prev", x: 850, y: 1005, w: 120, h: 20, r: 2, face: "#1e2c2c", glyph: "◀◀" },
+  { action: "next", x: 975, y: 1005, w: 125, h: 20, r: 2, face: "#1e2c2c", glyph: "▶▶" },
+  { action: "shuffle", x: 1105, y: 1005, w: 120, h: 20, r: 2, face: "#1e2c2c", glyph: "⇄" },
+  { action: "eject", x: 1230, y: 1005, w: 120, h: 20, r: 2, face: "#1e2c2c", glyph: "⏏" },
+  { action: "play", x: 1513, y: 880, w: 90, h: 91, r: 6, face: "#212c2c", glyph: "PLAY" },
+  { action: "like", x: 1628, y: 975, w: 84, h: 23, r: 2, face: "#293435", glyph: "♥" },
+  { action: "dislike", x: 1713, y: 975, w: 84, h: 23, r: 2, face: "#283334", glyph: "✕" },
+  { action: "radio", x: 1628, y: 1013, w: 84, h: 24, r: 2, face: "#212f30", glyph: "RAD" },
+  { action: "mode", x: 1713, y: 1013, w: 84, h: 24, r: 2, face: "#202e2f", glyph: "CRT" },
+];
+
+/** Renders a crisp 2x standalone 3D button cap canvas with subtle silk-screen glyph. */
+export function paintVcrButtonCapCanvas(spec: VcrCapSpec): HTMLCanvasElement {
+  const scale = 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(spec.w * scale);
+  canvas.height = Math.round(spec.h * scale);
+  const c = canvas.getContext("2d")!;
+  c.scale(scale, scale);
+
+  if (spec.action === "play") {
+    const pk = c.createLinearGradient(0, 0, spec.w, spec.h);
+    pk.addColorStop(0, "#283632");
+    pk.addColorStop(0.5, "#212c2d");
+    pk.addColorStop(1, "#1a2425");
+    fillRR(c, 0, 0, spec.w, spec.h, spec.r, pk);
+    line(c, 6, 1.5, spec.w - 6, 1.5, "rgba(96,116,114,0.7)", 1.8);
+    c.fillStyle = "#3c5452";
+    poly(c, [
+      [20, 33],
+      [44, 46.5],
+      [20, 60],
+    ]);
+    c.fill();
+    c.fillRect(50.5, 34, 4, 25);
+    c.fillRect(58, 34, 4, 25);
+    return canvas;
+  }
+
+  fillRR(c, 0, 0, spec.w, spec.h, spec.r, spec.face);
+  line(c, spec.r, 1, spec.w - spec.r, 1, "rgba(82,102,100,0.6)", 1.5);
+  line(c, 1, spec.r, 1, spec.h - spec.r, "rgba(68,86,86,0.4)", 1.1);
+
+  if (spec.glyph) {
+    c.font = '700 9.5px "JetBrains Mono", Poppins, sans-serif';
+    c.fillStyle = "rgba(138, 166, 164, 0.52)";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText(spec.glyph, spec.w / 2, spec.h / 2 + 0.5);
+  }
+  return canvas;
+}
+
+/** Hinged dust-flap door inside the VCR cassette mouth [878..1459, 904..954]. */
+export function paintVcrSlotFlapCanvas(): HTMLCanvasElement {
+  const w = 581;
+  const h = 50;
+  const scale = 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = w * scale;
+  canvas.height = h * scale;
+  const c = canvas.getContext("2d")!;
+  c.scale(scale, scale);
+
+  band(c, 0, 0, w, h, "y", [
+    [0, "#171f22"],
+    [8, "#1e2528"],
+    [32, "#1c2225"],
+    [50, "#151c1e"],
+  ]);
+  line(c, 0, 1, w, 1, "rgba(85,105,108,0.35)", 1.5);
+  line(c, 0, h - 1, w, h - 1, "rgba(6,10,12,0.85)", 1.5);
+  c.font = '700 9px "JetBrains Mono", Poppins, sans-serif';
+  c.fillStyle = "rgba(120, 148, 152, 0.28)";
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  c.fillText("VHS • HI-FI STEREO AUTO HEAD CLEANER", w / 2, h / 2);
+  return canvas;
+}

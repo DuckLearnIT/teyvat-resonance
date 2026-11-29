@@ -25,11 +25,12 @@ export interface CrtHitRegion {
   x1: number;
   y1: number;
   label: string;
+  draggable?: boolean;
   onClick: (rx: number, ry: number) => void;
 }
 
-/** Inner CRT reference rectangle reserved for the live YouTube MV viewport in CH-02 video mode. */
-export const CRT_MV_RECT = { x0: 668, y0: 256, x1: 1326, y1: 660 };
+/** Exact 16:9 inner CRT rectangle (658x370) reserved for the chrome-free YouTube MV viewport. */
+export const CRT_MV_RECT = { x0: 668, y0: 256, x1: 1326, y1: 626 };
 
 const FONT_UI = '"Be Vietnam Pro", Poppins, sans-serif';
 const FONT_MONO = '"JetBrains Mono", monospace';
@@ -99,8 +100,32 @@ export class CrtScreenController {
     h: number,
     label: string,
     onClick: (rx: number, ry: number) => void,
+    draggable = false,
   ) {
-    this.hits.push({ id, x0, y0, x1: x0 + w, y1: y0 + h, label, onClick });
+    this.hits.push({ id, x0, y0, x1: x0 + w, y1: y0 + h, label, draggable, onClick });
+  }
+
+  private strokeHotRR(
+    c: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number,
+    hot: boolean,
+    color = "#7fe2b0",
+    lw = 1.7,
+  ) {
+    if (!hot) return;
+    c.save();
+    c.strokeStyle = color;
+    c.shadowColor = color;
+    c.shadowBlur = 7;
+    c.lineWidth = lw;
+    c.beginPath();
+    c.roundRect(x, y, w, h, r);
+    c.stroke();
+    c.restore();
   }
 
   private isHot(id: string): boolean {
@@ -227,20 +252,22 @@ export class CrtScreenController {
       const w = ch === "library" ? 132 : 122;
       const isCur = active === ch;
       const hot = this.isHot(`nav-${ch}`);
+      const ty = hot && !isCur ? 212.5 : 214;
       fillRR(
         c,
         x,
-        214,
+        ty,
         w,
         28,
         6,
-        isCur ? "#d6a44a" : hot ? "#2c5d7c" : "#153246",
+        isCur ? "#d6a44a" : hot ? "#2d6082" : "#153246",
       );
+      this.strokeHotRR(c, x, ty, w, 28, 6, hot && !isCur, "#8ad8ff", 1.5);
       c.font = `700 12px ${FONT_UI}`;
-      c.fillStyle = isCur ? "#0e1d26" : "#bfd2da";
+      c.fillStyle = isCur ? "#0e1d26" : hot ? "#f0f8fc" : "#bfd2da";
       c.textAlign = "center";
       c.textBaseline = "middle";
-      c.fillText(title, x + w / 2, 228.5);
+      c.fillText(title, x + w / 2, ty + 14.5);
       this.addHit(`nav-${ch}`, x, 214, w, 28, tip, () => st.setTvChannel(ch));
       x += w + 8;
     }
@@ -347,35 +374,36 @@ export class CrtScreenController {
       const selected = activeMood === m.id;
       const hot = this.isHot(`mood-${m.id}`);
 
+      const ty = hot && !selected ? y - 1.5 : y;
       fillRR(
         c,
         x,
-        y,
+        ty,
         tileW,
         tileH,
         8,
-        selected ? "#244963" : hot ? "#203d50" : "#162b38",
+        selected ? "#244963" : hot ? "#23465c" : "#162b38",
       );
-      c.strokeStyle = selected ? "#ddb057" : hot ? "#4d7e9b" : "#254355";
-      c.lineWidth = selected ? 2.2 : 1.2;
+      c.strokeStyle = selected ? "#ddb057" : hot ? m.accentHex : "#254355";
+      c.lineWidth = selected ? 2.2 : hot ? 1.9 : 1.2;
       c.beginPath();
-      c.roundRect(x, y, tileW, tileH, 8);
+      c.roundRect(x, ty, tileW, tileH, 8);
       c.stroke();
 
-      this.drawMoodGlyph(c, m.id, x + 20, y + 22, selected ? "#e7be6c" : m.accentHex);
+      this.drawMoodGlyph(c, m.id, x + 20, ty + 22, selected ? "#e7be6c" : m.accentHex);
 
       if (selected) {
-        circle(c, x + tileW - 14, y + 16, 4, "#e7be6c");
+        circle(c, x + tileW - 14, ty + 16, 4, "#e7be6c");
       }
 
       c.textAlign = "left";
       c.font = `700 12px ${FONT_UI}`;
-      c.fillStyle = selected ? "#e8f2f6" : "#bfd0d8";
-      c.fillText(this.clipText(c, m.name, tileW - 18), x + 10, y + 46);
+      c.fillStyle = selected || hot ? "#eef6fa" : "#bfd0d8";
+      c.fillText(this.clipText(c, m.name, tileW - 18), x + 10, ty + 46);
 
       c.font = `500 10px ${FONT_UI}`;
-      c.fillStyle = "#7e98a6";
-      c.fillText(this.clipText(c, m.tagline, tileW - 18), x + 10, y + 62);
+      c.fillStyle = hot ? "#9cb8c6" : "#7e98a6";
+      c.fillText(this.clipText(c, m.tagline, tileW - 18), x + 10, ty + 62);
 
       this.addHit(`mood-${m.id}`, x, y, tileW, tileH, `Chọn Mood: ${m.name}`, () =>
         st.setActiveMood(m.id),
@@ -430,10 +458,11 @@ export class CrtScreenController {
     for (const [id, label, active, fn] of mainButtons) {
       const w = 166;
       const hot = this.isHot(id);
-      fillRR(c, vx, 455, w, 26, 6, active ? "#3979a8" : hot ? "#224257" : "#1b3444");
+      fillRR(c, vx, 455, w, 26, 6, active ? "#3979a8" : hot ? "#264e68" : "#1b3444");
+      this.strokeHotRR(c, vx, 455, w, 26, 6, hot && !active, "#7ec8f2", 1.5);
       c.textAlign = "center";
       c.font = `700 11.5px ${FONT_UI}`;
-      c.fillStyle = active ? "#eef6fa" : "#a9c0cb";
+      c.fillStyle = active || hot ? "#eef6fa" : "#a9c0cb";
       c.fillText(label, vx + w / 2, 468.5);
       this.addHit(id, vx, 455, w, 26, `Lọc: ${label}`, fn);
       vx += w + 10;
@@ -499,14 +528,25 @@ export class CrtScreenController {
 
       const barX = gx + 12;
       const barW = gw - 24;
+      const gHot = this.isHot(id);
+      this.strokeHotRR(c, gx, 534, gw, 54, 8, gHot, accent, 1.5);
       fillRR(c, barX, 565, barW, 11, 5, "#0e1d27");
       fillRR(c, barX, 565, Math.max(10, barW * val01), 11, 5, accent);
-      circle(c, barX + barW * val01, 570.5, 6.5, "#dfe9ee");
+      circle(c, barX + barW * val01, 570.5, gHot ? 8.5 : 6.5, gHot ? "#ffffff" : "#dfe9ee");
 
-      this.addHit(id, barX - 4, 556, barW + 8, 28, `Chỉnh ${title}`, (rx) => {
-        const ratio = Math.max(0, Math.min(1, (rx - barX) / barW));
-        onPick(ratio);
-      });
+      this.addHit(
+        id,
+        barX - 6,
+        552,
+        barW + 12,
+        34,
+        `Kéo hoặc bấm chỉnh ${title}`,
+        (rx) => {
+          const ratio = Math.max(0, Math.min(1, (rx - barX) / barW));
+          onPick(ratio);
+        },
+        true,
+      );
     };
 
     const energyNorm = (energyOffset + 0.35) / 0.7;
@@ -535,11 +575,12 @@ export class CrtScreenController {
     const slotInfo = TIME_SLOT_CONFIG[getCurrentTimeSlot()];
 
     const playHot = this.isHot("cta-play-mood");
-    fillRR(c, 670, 602, 336, 44, 8, playHot ? "#e8ba62" : "#d6a44a");
+    fillRR(c, 670, playHot ? 600.5 : 602, 336, 44, 8, playHot ? "#f0c56d" : "#d6a44a");
+    this.strokeHotRR(c, 670, 600.5, 336, 44, 8, playHot, "#fff0c2", 2);
     c.textAlign = "center";
     c.font = `800 13px ${FONT_UI}`;
     c.fillStyle = "#0e1c24";
-    c.fillText(`▶ ĐÚT BĂNG MIX HÔM NAY (${count} BÀI)`, 670 + 168, 624.5);
+    c.fillText(`▶ ĐÚT BĂNG MIX HÔM NAY (${count} BÀI)`, 670 + 168, playHot ? 623 : 624.5);
     this.addHit(
       "cta-play-mood",
       670,
@@ -551,10 +592,11 @@ export class CrtScreenController {
     );
 
     const slotHot = this.isHot("cta-slot-mix");
-    fillRR(c, 1016, 602, 168, 44, 8, slotHot ? "#294d66" : "#1e3a4d");
+    fillRR(c, 1016, slotHot ? 600.5 : 602, 168, 44, 8, slotHot ? "#2b5673" : "#1e3a4d");
+    this.strokeHotRR(c, 1016, 600.5, 168, 44, 8, slotHot, "#7ec8f2", 1.6);
     c.font = `700 11.5px ${FONT_UI}`;
     c.fillStyle = "#c8dbe3";
-    c.fillText(`MIX ${slotInfo.label.toUpperCase()}`, 1016 + 84, 624.5);
+    c.fillText(`MIX ${slotInfo.label.toUpperCase()}`, 1016 + 84, slotHot ? 623 : 624.5);
     this.addHit(
       "cta-slot-mix",
       1016,
@@ -566,7 +608,8 @@ export class CrtScreenController {
     );
 
     const saveHot = this.isHot("cta-save-pl");
-    fillRR(c, 1194, 602, 132, 44, 8, saveHot ? "#244c47" : "#183736");
+    fillRR(c, 1194, saveHot ? 600.5 : 602, 132, 44, 8, saveHot ? "#26544d" : "#183736");
+    this.strokeHotRR(c, 1194, 600.5, 132, 44, 8, saveHot, "#6ad09f", 1.6);
     c.fillStyle = "#6ad09f";
     c.fillText("+ LƯU BĂNG", 1194 + 66, 624.5);
     this.addHit("cta-save-pl", 1194, 602, 132, 44, "Lưu playlist hiện tại vào Bộ sưu tập", () => {
@@ -624,9 +667,9 @@ export class CrtScreenController {
     const liked = Boolean(st.tasteProfile.trackStats[track.id]?.liked);
     const vocalMeta = VOCAL_TYPE_META[track.vocalType];
 
-    // If in Live YouTube MV Mode: keep CRT_MV_RECT clear for the projected video viewport,
-    // and paint sleek CRT controls at the bottom!
+    // Live Chrome-Free YouTube MV Mode inside 16:9 CRT_MV_RECT + Retro CRT Seekbar
     if (st.playerVisualMode === "video") {
+      const mvHot = this.isHot("mv-toggle-play");
       fillRR(
         c,
         CRT_MV_RECT.x0 - 3,
@@ -636,13 +679,69 @@ export class CrtScreenController {
         10,
         "#081015",
       );
+      this.strokeHotRR(
+        c,
+        CRT_MV_RECT.x0 - 2,
+        CRT_MV_RECT.y0 - 2,
+        CRT_MV_RECT.x1 - CRT_MV_RECT.x0 + 4,
+        CRT_MV_RECT.y1 - CRT_MV_RECT.y0 + 4,
+        9,
+        mvHot,
+        "#6ce0a6",
+        1.6,
+      );
+      this.addHit(
+        "mv-toggle-play",
+        CRT_MV_RECT.x0,
+        CRT_MV_RECT.y0,
+        CRT_MV_RECT.x1 - CRT_MV_RECT.x0,
+        CRT_MV_RECT.y1 - CRT_MV_RECT.y0,
+        st.isPlaying ? "Bấm màn hình để Tạm dừng MV" : "Bấm màn hình để Phát tiếp MV",
+        () => st.togglePlayPause(),
+      );
+
+      // Diegetic Retro CRT Phosphor Scrubber Bar (replaces YouTube's red scrub bar!)
+      const dur = Math.max(1, st.duration || track.durationSec);
+      const ratio = Math.min(1, st.currentTime / dur);
+      const seekHot = this.isHot("mv-seek");
+      fillRR(c, 668, 632, 658, 26, 6, "#10212c");
+      this.strokeHotRR(c, 668, 632, 658, 26, 6, seekHot, "#e6be6a", 1.4);
+
+      c.textAlign = "left";
+      c.font = `700 10.5px ${FONT_MONO}`;
+      c.fillStyle = st.isPlaying ? "#6ce0a6" : "#e6be6a";
+      c.fillText(st.isPlaying ? "▶ PLAY" : "❚❚ PAUSE", 678, 645.5);
+
+      const barX = 742;
+      const barW = 468;
+      fillRR(c, barX, 641.5, barW, 7, 3.5, "#08131a");
+      fillRR(c, barX, 641.5, Math.max(7, barW * ratio), 7, 3.5, "#6ce0a6");
+      circle(c, barX + barW * ratio, 645, seekHot ? 7 : 5, "#eaf6fa");
+
+      c.textAlign = "right";
+      c.fillStyle = "#9ab4c0";
+      c.fillText(`${formatDuration(st.currentTime)} / ${formatDuration(dur)}`, 1316, 645.5);
+
+      this.addHit(
+        "mv-seek",
+        barX - 6,
+        631,
+        barW + 12,
+        28,
+        "Kéo hoặc bấm để tua băng VHS",
+        (rx) => {
+          const r = Math.max(0, Math.min(1, (rx - barX) / barW));
+          st.requestSeek(r * dur);
+        },
+        true,
+      );
 
       // Bottom CRT Control Bar under the MV
-      fillRR(c, 668, 666, 658, 40, 7, "#132633");
+      fillRR(c, 668, 664, 658, 40, 7, "#132633");
       c.textAlign = "left";
       c.font = `700 12px ${FONT_UI}`;
       c.fillStyle = "#dce8ee";
-      c.fillText(this.clipText(c, track.title, 260), 680, 681);
+      c.fillText(this.clipText(c, track.title, 260), 680, 679);
       c.font = `600 10px ${FONT_UI}`;
       c.fillStyle = "#87a3b1";
       c.fillText(
@@ -652,7 +751,7 @@ export class CrtScreenController {
           265,
         ),
         680,
-        696,
+        694,
       );
 
       const mvActions: Array<[string, string, number, string, () => void]> = [
@@ -679,12 +778,22 @@ export class CrtScreenController {
         const [id, lbl, w, col, fn] = mvActions[i];
         bx -= w;
         const hot = this.isHot(id);
-        fillRR(c, bx, 672, w, 28, 6, hot && col === "#1d3a4c" ? "#2a526b" : col);
+        const by = hot ? 668.5 : 670;
+        fillRR(
+          c,
+          bx,
+          by,
+          w,
+          28,
+          6,
+          hot ? (col === "#d6a44a" ? "#f0c56d" : "#2d5a76") : col,
+        );
+        this.strokeHotRR(c, bx, by, w, 28, 6, hot, "#9be0ff", 1.5);
         c.textAlign = "center";
         c.font = `700 11px ${FONT_UI}`;
         c.fillStyle = col === "#d6a44a" ? "#0f1e26" : "#d8e6ec";
-        c.fillText(lbl, bx + w / 2, 686.5);
-        this.addHit(id, bx, 672, w, 28, lbl, fn);
+        c.fillText(lbl, bx + w / 2, by + 14.5);
+        this.addHit(id, bx, 670, w, 28, lbl, fn);
         bx -= 6;
       }
       return;
@@ -815,16 +924,27 @@ export class CrtScreenController {
     // Interactive Progress Scrubber
     const dur = Math.max(1, st.duration || track.durationSec);
     const ratio = Math.min(1, st.currentTime / dur);
+    const dkSeekHot = this.isHot("dk-seek");
     fillRR(c, 682, 440, 530, 8, 4, "#0d1b24");
     fillRR(c, 682, 440, Math.max(8, 530 * ratio), 8, 4, "#d6a44a");
+    circle(c, 682 + 530 * ratio, 444, dkSeekHot ? 7.5 : 5, "#eef6fa");
     c.textAlign = "right";
     c.font = `600 10.5px ${FONT_MONO}`;
     c.fillStyle = "#9ab2be";
     c.fillText(`${formatDuration(st.currentTime)} / ${formatDuration(dur)}`, 1312, 444);
-    this.addHit("dk-seek", 680, 432, 534, 24, "Tua tiến trình bài hát", (rx) => {
-      const r = Math.max(0, Math.min(1, (rx - 682) / 530));
-      st.requestSeek(r * dur);
-    });
+    this.addHit(
+      "dk-seek",
+      678,
+      430,
+      538,
+      26,
+      "Kéo hoặc bấm để tua tiến trình bài hát",
+      (rx) => {
+        const r = Math.max(0, Math.min(1, (rx - 682) / 530));
+        st.requestSeek(r * dur);
+      },
+      true,
+    );
 
     // Up-Next Queue Rows
     c.textAlign = "left";
@@ -984,10 +1104,11 @@ export class CrtScreenController {
         const ry = 332 + i * 45;
         const isCur = st.currentTrack?.id === t.id;
         const hot = this.isHot(`trk-${t.id}`);
-        fillRR(c, 670, ry, 616, 40, 6, isCur ? "#254962" : hot ? "#1e3a4d" : "#142734");
+        fillRR(c, 670, ry, 616, 40, 6, isCur ? "#254962" : hot ? "#214258" : "#142734");
+        this.strokeHotRR(c, 670, ry, 616, 40, 6, hot, "#7fe2b0", 1.5);
         c.textAlign = "left";
         c.font = `700 12px ${FONT_UI}`;
-        c.fillStyle = isCur ? "#e7be6c" : "#d0e0e7";
+        c.fillStyle = isCur ? "#e7be6c" : hot ? "#f0f8fc" : "#d0e0e7";
         c.fillText(this.clipText(c, t.title, 340), 684, ry + 15);
         c.font = `500 10px ${FONT_UI}`;
         c.fillStyle = "#809ca9";
@@ -1000,10 +1121,18 @@ export class CrtScreenController {
           684,
           ry + 30,
         );
-        c.textAlign = "right";
-        c.font = `600 10.5px ${FONT_MONO}`;
-        c.fillStyle = "#91abb7";
-        c.fillText(formatDuration(t.durationSec), 1274, ry + 21);
+        if (hot) {
+          fillRR(c, 1188, ry + 8, 88, 24, 5, "#d6a44a");
+          c.textAlign = "center";
+          c.font = `800 10px ${FONT_UI}`;
+          c.fillStyle = "#0e1c24";
+          c.fillText("▶ ĐÚT BĂNG", 1232, ry + 20.5);
+        } else {
+          c.textAlign = "right";
+          c.font = `600 10.5px ${FONT_MONO}`;
+          c.fillStyle = "#91abb7";
+          c.fillText(formatDuration(t.durationSec), 1274, ry + 21);
+        }
 
         this.addHit(`trk-${t.id}`, 670, ry, 616, 40, `Đút băng: ${t.title}`, () =>
           st.insertTapeAndPlayTrack(t),
@@ -1354,11 +1483,13 @@ export class CrtScreenController {
     let bx = 668;
     for (const [id, lbl, w, bg, fn] of dnaBtns) {
       const hot = this.isHot(id);
-      fillRR(c, bx, 634, w, 38, 7, hot ? "#2b5670" : bg);
+      const by = hot ? 632.5 : 634;
+      fillRR(c, bx, by, w, 38, 7, hot ? "#2f607d" : bg);
+      this.strokeHotRR(c, bx, by, w, 38, 7, hot, "#7fe2b0", 1.6);
       c.textAlign = "center";
       c.font = `700 11px ${FONT_UI}`;
       c.fillStyle = "#d9e7ed";
-      c.fillText(lbl, bx + w / 2, 653.5);
+      c.fillText(lbl, bx + w / 2, by + 19.5);
       this.addHit(id, bx, 634, w, 38, lbl, fn);
       bx += w + 10;
     }

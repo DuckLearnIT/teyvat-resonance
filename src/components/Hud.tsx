@@ -49,11 +49,21 @@ export function Hud({
   const u = (n: number) => `calc(var(--u) * ${n}px)`;
 
   const showPhysicalTooltip = hoverHint && hoverHint.kind !== "crt";
+  const isHoldingTape =
+    showPhysicalTooltip &&
+    hoverHint.kind === "tape" &&
+    Boolean(hoverHint.badge && !hoverHint.badge.includes("Cầm kéo"));
   const tipLeft = showPhysicalTooltip
-    ? Math.min(Math.max(hoverHint.clientX + 18, 16), window.innerWidth - 310)
+    ? Math.min(
+        Math.max(isHoldingTape ? hoverHint.clientX - 135 : hoverHint.clientX + 18, 16),
+        window.innerWidth - 310,
+      )
     : 0;
   const tipTop = showPhysicalTooltip
-    ? Math.min(Math.max(hoverHint.clientY - 28, 16), window.innerHeight - 110)
+    ? Math.min(
+        Math.max(isHoldingTape ? hoverHint.clientY - 124 : hoverHint.clientY - 28, 16),
+        window.innerHeight - 110,
+      )
     : 0;
 
   const bottomPrompt = !tvBooted

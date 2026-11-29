@@ -73,7 +73,7 @@ function driver(c: Ctx, x: number, y: number) {
 }
 
 /** Twin-driver speaker box at the left plus the tape box resting on it. */
-export function paintSpeakerBox() {
+export function paintSpeakerBox(omitFlatTapeBox = false) {
   const L = new Layer(BOX_RECT, 2);
   const c = L.ctx;
   const { x0, y0, x1, y1 } = BOX_RECT;
@@ -140,7 +140,21 @@ export function paintSpeakerBox() {
   driver(c, 255, 975);
   driver(c, 478, 975);
 
-  // flat tape box lying on top
+  if (!omitFlatTapeBox) {
+    drawFlatTapeBoxArt(c);
+  } else {
+    // Soft resting contact shadow on the speaker top when tape box is separate 3D mesh
+    band(c, 148, 838, 355, 14, "y", [
+      [838, "rgba(0,0,0,0.42)"],
+      [852, "rgba(0,0,0,0)"],
+    ]);
+  }
+
+  grain(c, x0, y0, x1 - x0, y1 - y0, 0.07);
+  return L;
+}
+
+function drawFlatTapeBoxArt(c: Ctx) {
   band(c, 148, 786, 330, 30, "y", [
     [786, "#2a2519"],
     [800, "#2c261b"],
@@ -184,9 +198,23 @@ export function paintSpeakerBox() {
     [846, "rgba(0,0,0,0.45)"],
     [852, "rgba(0,0,0,0)"],
   ]);
+}
 
-  grain(c, x0, y0, x1 - x0, y1 - y0, 0.07);
-  return L;
+export const FLAT_TAPE_RECT = { x0: 148, y0: 786, x1: 507, y1: 850 };
+
+/** Standalone cropped canvas for the 3D movable speaker-top VHS Mix Box. */
+export function paintFlatTapeBoxCanvas(): HTMLCanvasElement {
+  const L = new Layer(FLAT_TAPE_RECT, 2);
+  drawFlatTapeBoxArt(L.ctx);
+  grain(
+    L.ctx,
+    FLAT_TAPE_RECT.x0,
+    FLAT_TAPE_RECT.y0,
+    FLAT_TAPE_RECT.x1 - FLAT_TAPE_RECT.x0,
+    FLAT_TAPE_RECT.y1 - FLAT_TAPE_RECT.y0,
+    0.05,
+  );
+  return L.canvas;
 }
 
 /** Wooden three-way speaker to the right of the TV and the dark unit beside it. */

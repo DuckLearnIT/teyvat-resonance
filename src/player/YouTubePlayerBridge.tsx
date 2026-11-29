@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useAppStore } from "../store/useAppStore";
 
 declare global {
@@ -81,6 +81,9 @@ export function YouTubePlayerBridge({
   const readyRef = useRef(false);
   const loadedVideoIdRef = useRef<string | null>(null);
   const consecutiveErrorsRef = useRef(0);
+  const playingTimerRef = useRef<number | undefined>(undefined);
+
+  const [streamPlaying, setStreamPlaying] = useState(false);
 
   const currentTrack = useAppStore((s) => s.currentTrack);
   const isPlaying = useAppStore((s) => s.isPlaying);
@@ -94,6 +97,10 @@ export function YouTubePlayerBridge({
   const nextTrack = useAppStore((s) => s.nextTrack);
   const prevTrack = useAppStore((s) => s.prevTrack);
   const handleYoutubeError = useAppStore((s) => s.handleYoutubeError);
+
+  useEffect(() => {
+    setStreamPlaying(false);
+  }, [currentTrack?.youtubeId]);
 
   useEffect(() => {
     const firstVideoId = currentTrack?.youtubeId;
@@ -112,7 +119,11 @@ export function YouTubePlayerBridge({
         videoId: activeVideoId,
         playerVars: {
           autoplay: 0,
-          controls: 1,
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          iv_load_policy: 3,
+          cc_load_policy: 0,
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
@@ -133,16 +144,25 @@ export function YouTubePlayerBridge({
           onStateChange: (e) => {
             const PS = window.YT?.PlayerState;
             if (!PS) return;
+            window.clearTimeout(playingTimerRef.current);
             if (e.data === PS.PLAYING) {
               consecutiveErrorsRef.current = 0;
               setIsPlaying(true);
+              playingTimerRef.current = window.setTimeout(() => {
+                setStreamPlaying(true);
+              }, 420);
             } else if (e.data === PS.PAUSED) {
+              setStreamPlaying(false);
               setIsPlaying(false);
+            } else if (e.data === PS.BUFFERING || e.data === PS.CUED) {
+              setStreamPlaying(false);
             } else if (e.data === PS.ENDED) {
+              setStreamPlaying(false);
               nextTrack("auto_end");
             }
           },
           onError: () => {
+            setStreamPlaying(false);
             const vid = useAppStore.getState().currentTrack?.youtubeId;
             consecutiveErrorsRef.current += 1;
             if (consecutiveErrorsRef.current >= 4) {
@@ -170,6 +190,7 @@ export function YouTubePlayerBridge({
     if (!readyRef.current || !playerRef.current || !vid) return;
     if (loadedVideoIdRef.current !== vid) {
       loadedVideoIdRef.current = vid;
+      setStreamPlaying(false);
       if (isPlaying) {
         playerRef.current.loadVideoById(vid, 0);
       } else {
@@ -185,6 +206,7 @@ export function YouTubePlayerBridge({
     if (isPlaying && PS && st !== PS.PLAYING && st !== PS.BUFFERING) {
       playerRef.current.playVideo();
     } else if (!isPlaying && PS && st === PS.PLAYING) {
+      setStreamPlaying(false);
       playerRef.current.pauseVideo();
     }
   }, [isPlaying, currentTrack?.youtubeId]);
@@ -239,6 +261,8 @@ export function YouTubePlayerBridge({
     }
   }, [currentTrack, isPlaying, nextTrack, prevTrack, setIsPlaying]);
 
+  const showVhsDeckShield = !isPlaying || !streamPlaying;
+
   return (
     <div
       ref={viewportRef}
@@ -250,11 +274,50 @@ export function YouTubePlayerBridge({
         height: "180px",
         opacity: 0,
         pointerEvents: "none",
-        borderRadius: "4.5% / 6.5%",
+        borderRadius: "3.5% / 5.5%",
       }}
-      className="z-10 overflow-hidden bg-black shadow-inner"
+      className="z-10 overflow-hidden bg-[#09131a] select-none"
     >
-      <div ref={hostRef} className="h-full w-full" />
+      {/* 16:9 Overscan Letterbox Clip: pushes YouTube's top title & bottom watermark outside overflow-hidden! */}
+      <div
+        style={{
+          position: "absolute",
+          left: "-2%",
+          width: "104%",
+          top: "-92px",
+          height: "calc(100% + 184px)",
+          pointerEvents: "none",
+        }}
+      >
+        <div ref={hostRef} className="pointer-events-none h-full w-full" />
+      </div>
+
+      {/* Diegetic CRT VHS Shield when paused or tuning so YouTube's spinner & "More videos" never appear */}
+      <div
+        className={`pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-[#0b1822] transition-opacity duration-200 ${
+          showVhsDeckShield ? "opacity-100" : "opacity-0"
+        }`}
+      >
+        {currentTrack?.coverUrl && (
+          <img
+            src={currentTrack.coverUrl}
+            alt=""
+            className="absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-[2px]"
+          />
+        )}
+        <div className="relative z-10 flex flex-col items-center gap-2 px-4 text-center">
+          <div className="rounded border border-[#6ce0a6]/45 bg-[#09151d]/85 px-3 py-1 font-mono text-[11px] font-bold tracking-wider text-[#6ce0a6]">
+            {isPlaying ? "▶ VHS HI-FI • ĐANG ĐỌC ĐẦU TỪ..." : "❚❚ PAUSE • BẤM MÀN HÌNH ĐỂ PHÁT TIẾP"}
+          </div>
+          {currentTrack && (
+            <p className="max-w-[85%] truncate text-sm font-extrabold text-[#e4f0f5] drop-shadow">
+              {currentTrack.title}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Curved CRT Glass Reflection & Scanlines */}
       <div className="crt-mv-glass pointer-events-none absolute inset-0" />
     </div>
   );

@@ -47,7 +47,7 @@ export function App() {
     el.style.width = `${rect.width.toFixed(1)}px`;
     el.style.height = `${rect.height.toFixed(1)}px`;
     el.style.opacity = "1";
-    el.style.pointerEvents = "auto";
+    el.style.pointerEvents = "none";
   }, []);
 
   const handleExportJson = useCallback(async () => {
