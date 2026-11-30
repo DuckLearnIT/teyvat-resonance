@@ -12,8 +12,17 @@ import {
   SIGNAL_WEIGHTS,
 } from "../engine/tasteProfile";
 import { FEATURE_KEYS } from "../engine/vectorMath";
+import { COMPANION_MAP, COMPANION_ROSTER, encodeCdnPath } from "../data/companions";
 import { useAppStore } from "../store/useAppStore";
-import type { AudioFeatures, GameFilter, MoodId, TvChannel, VocalFilter } from "../types/music";
+import type {
+  AudioFeatures,
+  CompanionId,
+  CompanionSeat,
+  GameFilter,
+  MoodId,
+  TvChannel,
+  VocalFilter,
+} from "../types/music";
 import { formatDuration, GAME_META, VOCAL_TYPE_META } from "../utils/format";
 import { band, circle, fillRR, line, poly } from "./paint/draw";
 import { paintScreenUI, SCREEN_RECT } from "./paint/screenUI";
@@ -38,6 +47,7 @@ const FONT_MONO = '"JetBrains Mono", monospace';
 export interface CrtCallbacks {
   onExportJson: () => void;
   onImportJson: () => void;
+  onTriggerHeadPat?: () => void;
 }
 
 type LibrarySubTab = "tracks" | "mixes" | "albums" | "saved";
@@ -51,6 +61,7 @@ export class CrtScreenController {
   libraryVocal: VocalFilter = "all";
   libraryOffset = 0;
   dnaScopeIdx = 0; // 0 = global, 1..8 = moods
+  companionGameFilter: "all" | "genshin" | "hsr" = "all";
   confirmReset = false;
 
   private titleBaseCanvas: HTMLCanvasElement;
@@ -241,45 +252,60 @@ export class CrtScreenController {
     ]);
     line(c, 628, 250, 1368, 250, "#102838", 2);
 
-    const tabs: Array<[TvChannel, string, string]> = [
-      ["mood", "CH-01 MOOD", "Mở màn hình Chọn Mood & Game (CH-01)"],
-      ["player", "CH-02 XEM BĂNG", "Mở màn hình Đang Phát (CH-02)"],
-      ["library", "CH-03 KHO BĂNG", "Mở Kho Băng 2.798 bài: Genshin, Star Rail & Minecraft (CH-03)"],
-      ["dna", "CH-04 AI DNA", "Mở Thuật toán học gu Taste DNA (CH-04)"],
+    const compId: CompanionId = st.settings.companionId ?? "furina";
+    const activeComp = compId !== "none" ? COMPANION_MAP[compId] : null;
+    const compNavLabel = activeComp ? `♥ ${activeComp.shortName.toUpperCase()}` : "♥ ĐỒNG HÀNH";
+
+    const tabs: Array<[TvChannel, string, number, string]> = [
+      ["mood", "CH-01 MOOD", 114, "Mở màn hình Chọn Mood & Game (CH-01)"],
+      ["player", "CH-02 XEM BĂNG", 132, "Mở màn hình Đang Phát (CH-02)"],
+      ["library", "CH-03 KHO BĂNG", 130, "Mở Kho Băng 2.798 bài: Genshin, Star Rail & Minecraft (CH-03)"],
+      ["dna", "CH-04 AI DNA", 112, "Mở Thuật toán học gu Taste DNA (CH-04)"],
+      ["companion", compNavLabel, 142, "Chọn Nhân vật ngồi cùng bạn trong lòng (POV Companion)"],
     ];
 
     let x = 668;
-    for (const [ch, title, tip] of tabs) {
-      const w = ch === "library" ? 132 : 122;
+    for (const [ch, title, w, tip] of tabs) {
       const isCur = active === ch;
       const hot = this.isHot(`nav-${ch}`);
+      const isCompTab = ch === "companion";
       const ty = hot && !isCur ? 212.5 : 214;
-      fillRR(
+      const baseBg = isCur
+        ? isCompTab && activeComp
+          ? activeComp.accentHex
+          : "#d6a44a"
+        : hot
+          ? "#2d6082"
+          : isCompTab && activeComp
+            ? "#243449"
+            : "#153246";
+      fillRR(c, x, ty, w, 28, 6, baseBg);
+      if (isCompTab && !isCur && activeComp) {
+        c.strokeStyle = activeComp.accentHex;
+        c.lineWidth = 1.2;
+        c.beginPath();
+        c.roundRect(x, ty, w, 28, 6);
+        c.stroke();
+      }
+      this.strokeHotRR(
         c,
         x,
         ty,
         w,
         28,
         6,
-        isCur ? "#d6a44a" : hot ? "#2d6082" : "#153246",
+        hot && !isCur,
+        isCompTab && activeComp ? activeComp.accentHex : "#8ad8ff",
+        1.5,
       );
-      this.strokeHotRR(c, x, ty, w, 28, 6, hot && !isCur, "#8ad8ff", 1.5);
-      c.font = `700 12px ${FONT_UI}`;
-      c.fillStyle = isCur ? "#0e1d26" : hot ? "#f0f8fc" : "#bfd2da";
+      c.font = `700 11.5px ${FONT_UI}`;
+      c.fillStyle = isCur ? "#0d1b24" : hot ? "#f0f8fc" : isCompTab && activeComp ? "#f3e9f7" : "#bfd2da";
       c.textAlign = "center";
       c.textBaseline = "middle";
-      c.fillText(title, x + w / 2, ty + 14.5);
+      c.fillText(this.clipText(c, title, w - 10), x + w / 2, ty + 14.5);
       this.addHit(`nav-${ch}`, x, 214, w, 28, tip, () => st.setTvChannel(ch));
-      x += w + 8;
+      x += w + 7;
     }
-
-    // Right AI status badge
-    const conf = Math.round(st.tasteProfile.confidence * 100);
-    fillRR(c, 1204, 214, 122, 28, 6, "#112838");
-    c.font = `700 11px ${FONT_MONO}`;
-    c.fillStyle = "#68cc9c";
-    c.textAlign = "center";
-    c.fillText(`AI GU: ${conf}%`, 1265, 228.5);
   }
 
   render(_canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, nowSec: number): boolean {
@@ -327,19 +353,25 @@ export class CrtScreenController {
       this.renderPlayerScreen(ctx, nowSec);
     } else if (st.tvChannel === "library") {
       this.renderLibraryScreen(ctx);
+    } else if (st.tvChannel === "companion") {
+      this.renderCompanionScreen(ctx);
     } else {
       this.renderDnaScreen(ctx);
     }
 
-    //OSD banner inside CRT bottom-right
+    // OSD banner inside CRT bottom bar (widens cleanly for companion Vietnamese quotes!)
     if (st.osdBanner) {
-      ctx.font = `700 11px ${FONT_MONO}`;
-      const bw = Math.min(340, ctx.measureText(st.osdBanner).width + 24);
-      fillRR(ctx, 1326 - bw, 684, bw, 24, 5, "rgba(9, 22, 26, 0.9)");
-      ctx.fillStyle = "#6ce0a6";
+      const isCompanionQuote = st.osdBanner.startsWith("♥");
+      ctx.font = isCompanionQuote ? `700 10.5px ${FONT_UI}` : `700 11px ${FONT_MONO}`;
+      const maxBw = isCompanionQuote ? 648 : 380;
+      const clipped = this.clipText(ctx, st.osdBanner, maxBw - 24);
+      const bw = Math.min(maxBw, ctx.measureText(clipped).width + 24);
+      const bx = isCompanionQuote ? 997 - bw / 2 : 1326 - bw;
+      fillRR(ctx, bx, 683, bw, 24, 6, "rgba(8, 20, 26, 0.94)");
+      ctx.fillStyle = isCompanionQuote ? "#ffd5e5" : "#6ce0a6";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(st.osdBanner, 1326 - bw / 2, 696);
+      ctx.fillText(clipped, bx + bw / 2, 695.5);
     }
 
     ctx.restore();
@@ -1586,6 +1618,275 @@ export class CrtScreenController {
       c.fillText(lbl, bx + w / 2, by + 19.5);
       this.addHit(id, bx, 634, w, 38, lbl, fn);
       bx += w + 10;
+    }
+  }
+
+  private renderCompanionScreen(c: CanvasRenderingContext2D) {
+    const st = useAppStore.getState();
+    const activeId: CompanionId = st.settings.companionId ?? "furina";
+    const activeSeat: CompanionSeat = st.settings.companionSeat ?? "center";
+    const activeSpec = activeId !== "none" ? COMPANION_MAP[activeId] : null;
+
+    // 1. Top Filter Pills (Left) + Seat Position Pills (Right)
+    const filterPills: Array<["all" | "genshin" | "hsr", string, number, string]> = [
+      ["all", "Tất cả (18)", 88, "#d6a44a"],
+      ["genshin", "✦ Genshin (10)", 106, "#56B4F5"],
+      ["hsr", "❖ Star Rail (8)", 106, "#E8B858"],
+    ];
+
+    let fx = 668;
+    for (const [fid, lbl, fw, accent] of filterPills) {
+      const isCur = this.companionGameFilter === fid;
+      const hot = this.isHot(`comp-gf-${fid}`);
+      fillRR(c, fx, 256, fw, 25, 6, isCur ? accent : hot ? "#24475d" : "#152b39");
+      this.strokeHotRR(c, fx, 256, fw, 25, 6, hot && !isCur, accent, 1.4);
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      c.font = `700 10px ${FONT_UI}`;
+      c.fillStyle = isCur ? "#0d1a22" : hot ? "#eef6fa" : "#b9ced8";
+      c.fillText(lbl, fx + fw / 2, 269);
+      this.addHit(`comp-gf-${fid}`, fx, 256, fw, 25, `Lọc nhân vật: ${lbl}`, () => {
+        this.companionGameFilter = fid;
+        this.onNeedRedraw();
+      });
+      fx += fw + 5;
+    }
+
+    // Solo / Turn-off Companion pill
+    const soloActive = activeId === "none";
+    const soloHot = this.isHot("comp-none");
+    const soloW = 106;
+    fillRR(
+      c,
+      fx,
+      256,
+      soloW,
+      25,
+      6,
+      soloActive ? "#d9776c" : soloHot ? "#3a2b34" : "#1b2833",
+    );
+    this.strokeHotRR(c, fx, 256, soloW, 25, 6, soloHot && !soloActive, "#f29d94", 1.4);
+    c.font = `700 10px ${FONT_UI}`;
+    c.fillStyle = soloActive ? "#160d10" : soloHot ? "#ffe8e5" : "#b2c4ce";
+    c.fillText("✕ Ngồi một mình", fx + soloW / 2, 269);
+    this.addHit("comp-none", fx, 256, soloW, 25, "Tắt nhân vật đồng hành (Ngồi một mình)", () =>
+      st.setCompanionId("none"),
+    );
+
+    // Seat Position Toggles (Right)
+    const seatPills: Array<[CompanionSeat, string, number]> = [
+      ["left", "Nép trái", 64],
+      ["center", "Giữa lòng", 72],
+      ["right", "Nép phải", 64],
+    ];
+    let sx = 1326 - (64 + 4 + 72 + 4 + 64);
+    for (const [seatId, lbl, sw] of seatPills) {
+      const isCur = activeSeat === seatId;
+      const hot = this.isHot(`comp-seat-${seatId}`);
+      fillRR(c, sx, 256, sw, 25, 6, isCur ? "#68cc9c" : hot ? "#234759" : "#142936");
+      this.strokeHotRR(c, sx, 256, sw, 25, 6, hot && !isCur, "#68cc9c", 1.4);
+      c.font = `700 9.5px ${FONT_UI}`;
+      c.fillStyle = isCur ? "#0c1e18" : hot ? "#eaf8f2" : "#9fb8c4";
+      c.fillText(lbl, sx + sw / 2, 269);
+      this.addHit(`comp-seat-${seatId}`, sx, 256, sw, 25, `Đổi vị trí ngồi: ${lbl}`, () =>
+        st.setCompanionSeat(seatId),
+      );
+      sx += sw + 4;
+    }
+
+    // 2. 18-Character Curated Portrait Grid (6 cols x 3 rows)
+    const visibleList = COMPANION_ROSTER.filter(
+      (item) => this.companionGameFilter === "all" || item.game === this.companionGameFilter,
+    );
+
+    const cardW = 103;
+    const cardH = 104;
+    const gapX = 8;
+    const gapY = 8;
+
+    visibleList.slice(0, 18).forEach((spec, idx) => {
+      const col = idx % 6;
+      const row = Math.floor(idx / 6);
+      const x = 668 + col * (cardW + gapX);
+      const y = 290 + row * (cardH + gapY);
+      const selected = activeId === spec.id;
+      const hot = this.isHot(`comp-pick-${spec.id}`);
+      const cy = hot && !selected ? y - 1.5 : y;
+
+      fillRR(
+        c,
+        x,
+        cy,
+        cardW,
+        cardH,
+        8,
+        selected ? "#214359" : hot ? "#1e3c50" : "#142734",
+      );
+      c.strokeStyle = selected ? spec.accentHex : hot ? spec.accentHex : "#223d4e";
+      c.lineWidth = selected ? 2.2 : hot ? 1.7 : 1.1;
+      c.beginPath();
+      c.roundRect(x, cy, cardW, cardH, 8);
+      c.stroke();
+
+      // Portrait thumbnail (54x54)
+      const imgSize = 54;
+      const ix = x + (cardW - imgSize) / 2;
+      const iy = cy + 8;
+      fillRR(c, ix, iy, imgSize, imgSize, 10, "#0e1d27");
+
+      const avatarImg = this.getCover(encodeCdnPath(spec.avatarPath));
+      if (avatarImg) {
+        c.save();
+        c.beginPath();
+        c.roundRect(ix, iy, imgSize, imgSize, 10);
+        c.clip();
+        c.drawImage(avatarImg, ix, iy, imgSize, imgSize);
+        c.restore();
+      } else {
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.font = `800 16px ${FONT_UI}`;
+        c.fillStyle = spec.accentHex;
+        c.fillText(spec.shortName.slice(0, 2).toUpperCase(), ix + imgSize / 2, iy + imgSize / 2);
+      }
+
+      // Game glyph top-right + Active indicator top-left
+      c.textAlign = "right";
+      c.font = `700 10px ${FONT_UI}`;
+      c.fillStyle = spec.game === "hsr" ? "#E8B858" : "#56B4F5";
+      c.fillText(spec.game === "hsr" ? "❖" : "✦", x + cardW - 7, cy + 14);
+
+      if (selected) {
+        circle(c, x + 11, cy + 12, 4, spec.accentHex);
+      }
+
+      // Character Name & Faction
+      c.textAlign = "center";
+      c.font = `700 10.5px ${FONT_UI}`;
+      c.fillStyle = selected || hot ? "#f2f9fc" : "#c4d6df";
+      c.fillText(this.clipText(c, spec.shortName, cardW - 10), x + cardW / 2, cy + 75);
+
+      c.font = `500 8.8px ${FONT_UI}`;
+      c.fillStyle = selected ? spec.accentHex : "#7b96a4";
+      c.fillText(this.clipText(c, spec.faction, cardW - 10), x + cardW / 2, cy + 91);
+
+      this.addHit(
+        `comp-pick-${spec.id}`,
+        x,
+        y,
+        cardW,
+        cardH,
+        `Mời ${spec.name} (${spec.game === "hsr" ? "Honkai: Star Rail" : "Genshin Impact"}) ngồi nghe nhạc cùng bạn`,
+        () => st.setCompanionId(spec.id),
+      );
+    });
+
+    // 3. Bottom Companion POV Status & Quick Interaction Bar
+    fillRR(c, 668, 626, 658, 56, 8, "#122430");
+    if (activeSpec) {
+      circle(c, 686, 646, 5, activeSpec.accentHex);
+      c.textAlign = "left";
+      c.font = `800 11.5px ${FONT_UI}`;
+      c.fillStyle = "#eef7fb";
+      c.fillText(
+        `${activeSpec.name} đang ngồi tựa trong lòng bạn cùng xem TV`,
+        698,
+        646,
+      );
+      c.font = `500 9.8px ${FONT_UI}`;
+      c.fillStyle = "#88a4b2";
+      c.fillText(
+        "Mẹo: Đưa chuột xoa đầu cô ấy ngay trước màn hình để cô ấy ngoái lại mỉm cười!",
+        698,
+        666,
+      );
+
+      // Head-pat button right on CRT
+      const patHot = this.isHot("comp-act-pat");
+      fillRR(
+        c,
+        1088,
+        637,
+        98,
+        34,
+        7,
+        patHot ? activeSpec.accentHex : "#233d4f",
+      );
+      this.strokeHotRR(c, 1088, 637, 98, 34, 7, !patHot, activeSpec.accentHex, 1.3);
+      c.textAlign = "center";
+      c.font = `800 10.5px ${FONT_UI}`;
+      c.fillStyle = patHot ? "#0e1b24" : "#f2f8fb";
+      c.fillText("♥ XOA ĐẦU", 1088 + 49, 654.5);
+      this.addHit(
+        "comp-act-pat",
+        1088,
+        637,
+        98,
+        34,
+        `Xoa đầu ${activeSpec.name}`,
+        () => this.callbacks.onTriggerHeadPat?.(),
+      );
+
+      // Play character's home-region / game music!
+      const favHot = this.isHot("comp-act-music");
+      fillRR(c, 1194, 637, 122, 34, 7, favHot ? "#e8bd65" : "#d6a44a");
+      c.font = `800 10.5px ${FONT_UI}`;
+      c.fillStyle = "#0e1c24";
+      c.fillText("▶ NHẠC HỢP GU", 1194 + 61, 654.5);
+      this.addHit(
+        "comp-act-music",
+        1194,
+        637,
+        122,
+        34,
+        `Bật băng nhạc ${activeSpec.faction} hợp với ${activeSpec.name}`,
+        () => {
+          const favRegs = activeSpec.favoriteRegions ?? [];
+          const candidates = st.tracks.filter(
+            (t) =>
+              Boolean(t.youtubeId) &&
+              (t.game ?? "genshin") === activeSpec.game &&
+              (favRegs.length === 0 || favRegs.some((r) => t.region.includes(r))),
+          );
+          const fallback =
+            candidates.length >= 5
+              ? candidates
+              : st.tracks.filter(
+                  (t) => Boolean(t.youtubeId) && (t.game ?? "genshin") === activeSpec.game,
+                );
+          if (fallback.length > 0) {
+            const scored = fallback
+              .map((t) =>
+                scoreTrack(
+                  t,
+                  {
+                    moodId: st.settings.activeMood,
+                    vocalFilter: st.settings.vocalFilter,
+                    energyOffset: st.settings.energyOffset,
+                    discoveryDial: st.settings.discoveryDial,
+                  },
+                  st.tasteProfile,
+                ),
+              )
+              .sort((a, b) => b.score - a.score)
+              .slice(0, 25);
+            st.insertTapeAndPlayList(
+              scored,
+              0,
+              `Tuyển tập ${activeSpec.faction} cùng ${activeSpec.shortName}`,
+            );
+          }
+        },
+      );
+    } else {
+      c.textAlign = "center";
+      c.font = `700 11.5px ${FONT_UI}`;
+      c.fillStyle = "#b5cad5";
+      c.fillText(
+        "Đang ở chế độ Ngồi một mình • Bấm vào bất kỳ nhân vật nào phía trên để mời ngồi cùng bạn!",
+        997,
+        654,
+      );
     }
   }
 }

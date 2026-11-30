@@ -180,6 +180,29 @@ export interface SavedPlaylist {
   updatedAt: number;
 }
 
+export type CompanionId =
+  | 'none'
+  | 'furina'
+  | 'hutao'
+  | 'columbina'
+  | 'raiden'
+  | 'nahida'
+  | 'yaemiko'
+  | 'navia'
+  | 'citlali'
+  | 'arlecchino'
+  | 'ganyu'
+  | 'firefly'
+  | 'robin'
+  | 'kafka'
+  | 'castorice'
+  | 'march7th'
+  | 'acheron'
+  | 'silverwolf'
+  | 'blackswan';
+
+export type CompanionSeat = 'center' | 'left' | 'right';
+
 export interface AppSettings {
   gameFilter?: GameFilter;
   activeMood: MoodId;
@@ -192,9 +215,11 @@ export interface AppSettings {
   repeatMode: 'off' | 'all' | 'one';
   unplayableYoutubeIds: string[];
   lastTrackId?: string;
+  companionId?: CompanionId;
+  companionSeat?: CompanionSeat;
 }
 
-export type TvChannel = 'mood' | 'player' | 'library' | 'dna';
+export type TvChannel = 'mood' | 'player' | 'library' | 'dna' | 'companion';
 export type NavTab = TvChannel;
 export type ShelfMode = 'queue' | 'mixes' | 'vocal' | 'instrumental' | 'albums';
 

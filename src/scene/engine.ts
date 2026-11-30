@@ -20,12 +20,13 @@ import type { ScoredTrack, Track, TvChannel, VocalFilter } from "../types/music"
 import { formatDuration, GAME_META, VOCAL_TYPE_META } from "../utils/format";
 import { playHoverTick, playTapeGrab } from "../utils/vhsSfx";
 import { buildRoom, type Room, type VcrActionId, VCR_STATUS_RECT } from "./build";
+import { CompanionController } from "./companionController";
 import { SCREEN_SHAPE } from "./crtMaterial";
 import { CRT_MV_RECT, CrtScreenController, type CrtHitRegion } from "./crtRenderer";
 import { DEPTH, FOCAL, P, REF_ASPECT, REF_FOV, REF_H, REF_W } from "./frame";
 
 export interface HoverHint {
-  kind: "tape" | "vcr" | "knob" | "fader" | "crt";
+  kind: "tape" | "vcr" | "knob" | "fader" | "crt" | "companion";
   title: string;
   subtitle?: string;
   badge?: string;
@@ -119,6 +120,7 @@ const CHANNEL_KNOB_ANGLES: Record<TvChannel, number> = {
   player: 1.35,
   library: 2.2,
   dna: 3.05,
+  companion: 3.9,
 };
 
 const VOCAL_KNOB_ANGLES: Record<VocalFilter, number> = {
@@ -168,6 +170,7 @@ export class RoomEngine {
   private tmpVecB = new Vector3();
 
   private room?: Room;
+  private companionController: CompanionController;
   private crtController: CrtScreenController;
   private unsubscribeStore?: () => void;
 
@@ -200,6 +203,9 @@ export class RoomEngine {
   private pressedVcrAction: VcrActionId | null = null;
   private hoveredKnobIndex: number | null = null;
   private hoveredFader = false;
+  private hoveredCompanion = false;
+  private headRubAccum = 0;
+  private lastRubClient = { x: 0, y: 0 };
   private lastHoverSoundKey = "";
 
   private insertedSlotIndex: number | null = null;
@@ -218,6 +224,12 @@ export class RoomEngine {
     private container: HTMLElement,
     private options: EngineOptions,
   ) {
+    this.companionController = new CompanionController(this.scene, () => {
+      if (!this.pageHidden && this.windowFocused) {
+        this.wakeLoop(2600);
+      }
+    });
+
     this.crtController = new CrtScreenController(
       () => {
         this.crtDirty = true;
@@ -227,6 +239,7 @@ export class RoomEngine {
       {
         onExportJson: options.onExportJson,
         onImportJson: options.onImportJson,
+        onTriggerHeadPat: () => this.triggerCompanionPat(),
       },
     );
 
@@ -281,6 +294,17 @@ export class RoomEngine {
               ? "off"
               : "turningOff",
         );
+      }
+
+      if (
+        state.settings.companionId !== prev.settings.companionId ||
+        state.settings.companionSeat !== prev.settings.companionSeat
+      ) {
+        this.companionController.setCompanion(
+          state.settings.companionId ?? "furina",
+          state.settings.companionSeat ?? "center",
+        );
+        this.companionController.setSeat(state.settings.companionSeat ?? "center");
       }
 
       // Check if ONLY playback currentTime/duration ticked so we don't wake GPU 4x/sec!
@@ -338,6 +362,11 @@ export class RoomEngine {
     }
     this.room = buildRoom({ family, right });
     this.scene.add(this.room.group);
+    const initSettings = useAppStore.getState().settings;
+    this.companionController.setCompanion(
+      initSettings.companionId ?? "furina",
+      initSettings.companionSeat ?? "center",
+    );
     this.crtDirty = true;
     this.vcrDirty = true;
     this.needsSingleFrame = true;
@@ -863,17 +892,32 @@ export class RoomEngine {
     this.performHoverRaycast(e.clientX, e.clientY);
   };
 
+  public triggerCompanionPat() {
+    const nowSec = performance.now() / 1000;
+    const line = this.companionController.triggerHeadPat(nowSec);
+    if (!line) return;
+    const st = useAppStore.getState();
+    playHoverTick(st.sfxEnabled, 1.35);
+    st.showOsd(`♥ ${line}`);
+    this.wakeLoop(3800);
+  }
+
   private performHoverRaycast(clientX: number, clientY: number) {
     if (!this.room || !this.setNdcFromEvent(clientX, clientY)) return;
 
     this.raycaster.setFromCamera(this.ndc, this.camera);
     const hits = this.raycaster.intersectObjects(this.room.interactiveMeshes, false);
     const top = hits.find((h) => h.object.visible);
+    const compHits =
+      !this.tapeDrag?.dragging && this.companionController.headHitMesh.visible
+        ? this.raycaster.intersectObject(this.companionController.headHitMesh, false)
+        : [];
 
     let nextTapeHover: number | null = null;
     let nextVcrHover: VcrActionId | null = null;
     let nextKnobHover: number | null = null;
     let nextFaderHover = false;
+    let nextCompanionHover = false;
     let nextCrtHover: string | null = null;
     let hint: HoverHint | null = null;
     let cursor = "default";
@@ -981,6 +1025,51 @@ export class RoomEngine {
       }
     }
 
+    // Foreground POV Companion Head-Pat Hover & Gentle Mouse-Rub Detection
+    const compSpec = this.companionController.currentSpec;
+    if (
+      compHits.length > 0 &&
+      compSpec &&
+      nextCrtHover === null &&
+      nextTapeHover === null &&
+      nextKnobHover === null &&
+      !nextFaderHover &&
+      (nextVcrHover === null || nextVcrHover === "slot")
+    ) {
+      nextVcrHover = null;
+      nextCompanionHover = true;
+      cursor = "pointer";
+      soundKey = `companion-${compSpec.id}`;
+      hint = {
+        kind: "companion",
+        title: `♥ Xoa đầu ${compSpec.name}`,
+        subtitle: "Bấm hoặc xoa nhẹ chuột lên đầu để cô ấy ngoái lại mỉm cười!",
+        badge: "BẠN ĐỒNG HÀNH POV",
+        accent: compSpec.accentHex,
+        clientX,
+        clientY,
+      };
+
+      if (this.hoveredCompanion) {
+        const dx = clientX - this.lastRubClient.x;
+        const dy = clientY - this.lastRubClient.y;
+        const stepDist = Math.hypot(dx, dy);
+        if (stepDist < 90) {
+          this.headRubAccum += stepDist;
+          if (this.headRubAccum > 145) {
+            this.headRubAccum = 0;
+            this.triggerCompanionPat();
+          }
+        }
+      } else {
+        this.headRubAccum = 0;
+      }
+      this.lastRubClient.x = clientX;
+      this.lastRubClient.y = clientY;
+    } else {
+      this.headRubAccum = 0;
+    }
+
     if (soundKey && soundKey !== this.lastHoverSoundKey) {
       const st = useAppStore.getState();
       const pitch = nextTapeHover !== null ? 0.92 + (nextTapeHover % 7) * 0.035 : 1.12;
@@ -992,6 +1081,7 @@ export class RoomEngine {
     this.hoveredVcrAction = nextVcrHover;
     this.hoveredKnobIndex = nextKnobHover;
     this.hoveredFader = nextFaderHover;
+    this.hoveredCompanion = nextCompanionHover;
 
     if (this.crtController.hoveredHitId !== nextCrtHover) {
       this.crtController.hoveredHitId = nextCrtHover;
@@ -1004,6 +1094,12 @@ export class RoomEngine {
   private onCanvasPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 || !this.room || !this.setNdcFromEvent(e.clientX, e.clientY)) return;
     this.wakeLoop(1800);
+
+    this.performHoverRaycast(e.clientX, e.clientY);
+    if (this.hoveredCompanion) {
+      this.triggerCompanionPat();
+      return;
+    }
 
     this.raycaster.setFromCamera(this.ndc, this.camera);
     const hits = this.raycaster.intersectObjects(this.room.interactiveMeshes, false);
@@ -1177,6 +1273,8 @@ export class RoomEngine {
     this.pressedVcrAction = null;
     this.hoveredKnobIndex = null;
     this.hoveredFader = false;
+    this.hoveredCompanion = false;
+    this.headRubAccum = 0;
     this.lastHoverSoundKey = "";
     if (this.crtController.hoveredHitId !== null) {
       this.crtController.hoveredHitId = null;
@@ -1853,8 +1951,18 @@ export class RoomEngine {
       st.playerVisualMode === "deck" &&
       st.isPlaying;
 
-    // Frame-rate cap: 60 FPS when interacting (prevents 144Hz/240Hz GPU burn), 14 FPS for idle equalizer
-    const minIntervalMs = isInteractiveActive ? 15.5 : 70;
+    const isFocusedCompanionListening =
+      this.windowFocused &&
+      this.isOn &&
+      st.isPlaying &&
+      this.companionController.hasVisibleCompanion;
+
+    // Frame-rate cap: 60 FPS when interacting, 24 FPS anime cadence for companion music sway, 14 FPS for equalizer
+    const minIntervalMs = isInteractiveActive
+      ? 15.5
+      : isFocusedCompanionListening
+        ? 41
+        : 70;
     if (!this.needsSingleFrame && now - this.lastRenderMs < minIntervalMs) {
       this.raf = requestAnimationFrame(this.frame);
       return;
@@ -1882,13 +1990,30 @@ export class RoomEngine {
     this.camera.position.set(idleX + this.pointer.x * 1.5, idleY - this.pointer.y * 0.7, -push);
     this.camera.lookAt(0, 0, -105);
 
+    const moodAccent =
+      (st.currentTrack && REGION_ACCENT_COLORS[st.currentTrack.region]) ||
+      MOOD_MAP[st.settings.activeMood]?.accentHex ||
+      "#6ec4f0";
+
+    this.companionController.update({
+      nowSec: t,
+      dt,
+      tvOn: this.isOn,
+      isPlaying: st.isPlaying,
+      currentTrack: st.currentTrack,
+      moodAccentHex: moodAccent,
+      cameraPos: this.camera.position,
+      holdingOrInsertingTape: Boolean(this.tapeDrag?.dragging) || this.tapeFlight !== null,
+      headHovered: this.hoveredCompanion,
+    });
+
     this.renderer.render(this.scene, this.camera);
     this.renderCount += 1;
     this.updateMvViewportProjection();
 
     // Only schedule next frame if an animation or active interaction is running!
     // When idle, unfocused, or in another tab -> 0 FPS (zero GPU usage)!
-    if (isInteractiveActive || isFocusedDeckEqualizer) {
+    if (isInteractiveActive || isFocusedDeckEqualizer || isFocusedCompanionListening) {
       this.raf = requestAnimationFrame(this.frame);
     }
   };
@@ -1906,6 +2031,7 @@ export class RoomEngine {
     document.removeEventListener("pointerleave", this.onPointerLeave);
     this.renderer.domElement.removeEventListener("pointerdown", this.onCanvasPointerDown);
     this.renderer.domElement.removeEventListener("wheel", this.onCanvasWheel);
+    this.companionController.dispose();
     this.room?.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();

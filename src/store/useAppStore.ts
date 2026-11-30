@@ -27,6 +27,8 @@ import {
 import type {
   Album,
   AppSettings,
+  CompanionId,
+  CompanionSeat,
   GameFilter,
   GeneratedPlaylist,
   InsertingTapeMeta,
@@ -43,6 +45,7 @@ import type {
   UserTasteProfile,
   VocalFilter,
 } from '../types/music';
+import { COMPANION_MAP } from '../data/companions';
 import { VOCAL_TYPE_META } from '../utils/format';
 import {
   playButtonPress,
@@ -127,13 +130,15 @@ interface AppState {
   dismissToast: (id: string) => void;
   showOsd: (label: string) => void;
 
-  // Mood / Filter Controls
+  // Mood / Filter / Companion Controls
   setGameFilter: (gameFilter: GameFilter) => void;
   cycleGameFilter: () => void;
   setActiveMood: (moodId: MoodId) => void;
   setVocalFilter: (filter: VocalFilter) => void;
   setEnergyOffset: (offset: number) => void;
   setDiscoveryDial: (dial: number) => void;
+  setCompanionId: (companionId: CompanionId) => void;
+  setCompanionSeat: (companionSeat: CompanionSeat) => void;
   refreshMoodPreview: () => void;
   refreshAutoMixes: () => void;
 
@@ -185,12 +190,13 @@ let osdTimer: number | undefined;
 let insertTimer: number | undefined;
 let staticTimer: number | undefined;
 
-const CHANNEL_ORDER: TvChannel[] = ['mood', 'player', 'library', 'dna'];
+const CHANNEL_ORDER: TvChannel[] = ['mood', 'player', 'library', 'dna', 'companion'];
 const CHANNEL_OSD: Record<TvChannel, string> = {
   mood: 'CH-01 • CHỌN MOOD',
   player: 'CH-02 • ĐANG PHÁT',
   library: 'CH-03 • KHO BĂNG',
   dna: 'CH-04 • TASTE DNA',
+  companion: 'CH-05 • BẠN ĐỒNG HÀNH POV',
 };
 const VOCAL_ORDER: VocalFilter[] = ['all', 'vocal', 'lyrical', 'choral', 'instrumental'];
 const VOCAL_OSD: Record<VocalFilter, string> = {
@@ -344,9 +350,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   showOsd: (label) => {
     window.clearTimeout(osdTimer);
     set({ osdBanner: label });
+    const holdMs = label.startsWith('♥') ? 3600 : 2200;
     osdTimer = window.setTimeout(() => {
       set({ osdBanner: null });
-    }, 2200);
+    }, holdMs);
   },
 
   bootTvToMood: () => {
@@ -490,6 +497,34 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ settings: nextSettings });
     persistSettingsDebounced(nextSettings);
     get().refreshMoodPreview();
+  },
+
+  setCompanionId: (companionId) => {
+    playKnobClick(get().sfxEnabled);
+    const nextSettings = { ...get().settings, companionId };
+    set({ settings: nextSettings });
+    persistSettingsDebounced(nextSettings);
+    if (companionId === 'none') {
+      get().showOsd('CHẾ ĐỘ: NGỒI NGHE NHẠC MỘT MÌNH');
+    } else {
+      const spec = COMPANION_MAP[companionId];
+      if (spec) {
+        get().showOsd(`♥ ${spec.name.toUpperCase()} ĐANG NGỒI CÙNG BẠN`);
+      }
+    }
+  },
+
+  setCompanionSeat: (companionSeat) => {
+    playButtonPress(get().sfxEnabled);
+    const nextSettings = { ...get().settings, companionSeat };
+    set({ settings: nextSettings });
+    persistSettingsDebounced(nextSettings);
+    const seatNames: Record<CompanionSeat, string> = {
+      center: 'VỊ TRÍ NGỒI: GIỮA LÒNG',
+      left: 'VỊ TRÍ NGỒI: NÉP BÊN TRÁI',
+      right: 'VỊ TRÍ NGỒI: NÉP BÊN PHẢI',
+    };
+    get().showOsd(seatNames[companionSeat]);
   },
 
   refreshMoodPreview: () => {

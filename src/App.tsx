@@ -181,6 +181,8 @@ export function App() {
         st.setTvChannel("library");
       } else if (ev.key === "4") {
         st.setTvChannel("dna");
+      } else if (ev.key === "5") {
+        st.setTvChannel("companion");
       }
     };
 

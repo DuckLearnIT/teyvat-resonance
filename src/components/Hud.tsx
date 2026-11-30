@@ -109,21 +109,23 @@ export function Hud({
         <SyncGlyph />
       </HudButton>
 
-      {/* Center Deck Prompt / Now Playing Indicator */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onPlay();
-        }}
-        className={`press-to-play pointer-events-auto absolute left-1/2 whitespace-nowrap ${on ? "" : "is-off"} ${!tvBooted ? "is-boot" : ""}`}
-        style={{
-          top: `calc(50% + var(--u) * 377.7px)`,
-          fontSize: !tvBooted ? u(34.5) : u(23),
-        }}
-      >
-        {bottomPrompt}
-      </button>
+      {/* Center Deck Prompt (Title Boot Screen only — keeps 3D POV companion & VCR unobstructed once booted) */}
+      {!tvBooted && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onPlay();
+          }}
+          className={`press-to-play pointer-events-auto absolute left-1/2 whitespace-nowrap ${on ? "" : "is-off"} is-boot`}
+          style={{
+            top: `calc(50% + var(--u) * 377.7px)`,
+            fontSize: u(34.5),
+          }}
+        >
+          {bottomPrompt}
+        </button>
+      )}
 
       {/* Diegetic 3D VHS Tape / Hardware Hover Label */}
       {showPhysicalTooltip && (

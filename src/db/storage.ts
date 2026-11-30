@@ -44,6 +44,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   shuffle: false,
   repeatMode: 'all',
   unplayableYoutubeIds: [],
+  companionId: 'furina',
+  companionSeat: 'center',
 };
 
 let dbPromise: Promise<IDBPDatabase<TeyvatResonanceDB>> | null = null;
