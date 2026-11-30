@@ -82,6 +82,7 @@ interface AppState {
   shelfPage: number;
   libraryQuery: string;
   searchInputOpen: boolean;
+  companionConfigOpen: boolean;
   insertingTape: InsertingTapeMeta | null;
   staticFlash: boolean;
   osdBanner: string | null;
@@ -125,6 +126,7 @@ interface AppState {
   setShelfPage: (page: number) => void;
   setLibraryQuery: (q: string) => void;
   setSearchInputOpen: (open: boolean) => void;
+  setCompanionConfigOpen: (open: boolean) => void;
   setQueueDrawerOpen: (open: boolean) => void;
   setVideoPeekOpen: (open: boolean) => void;
   pushToast: (message: string, tone?: ToastItem['tone']) => void;
@@ -141,6 +143,19 @@ interface AppState {
   setCompanionId: (companionId: CompanionId) => void;
   setCompanionSeat: (companionSeat: CompanionSeat) => void;
   setCompanionPosture: (posture: CompanionPosture) => void;
+  updateCompanionTuning: (
+    patch: Partial<
+      Pick<
+        AppSettings,
+        | 'companionOffsetX'
+        | 'companionOffsetY'
+        | 'companionScale'
+        | 'companionBrightness'
+        | 'companionHatOff'
+      >
+    >
+  ) => void;
+  resetCompanionTuning: () => void;
   refreshMoodPreview: () => void;
   refreshAutoMixes: () => void;
 
@@ -232,6 +247,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   shelfPage: 0,
   libraryQuery: '',
   searchInputOpen: false,
+  companionConfigOpen: false,
   insertingTape: null,
   staticFlash: false,
   osdBanner: null,
@@ -446,6 +462,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setShelfPage: (shelfPage) => set({ shelfPage: Math.max(0, shelfPage) }),
   setLibraryQuery: (libraryQuery) => set({ libraryQuery }),
   setSearchInputOpen: (searchInputOpen) => set({ searchInputOpen }),
+  setCompanionConfigOpen: (companionConfigOpen) => set({ companionConfigOpen }),
 
   setQueueDrawerOpen: (open) => set({ queueDrawerOpen: open }),
   setVideoPeekOpen: (open) => set({ videoPeekOpen: open }),
@@ -544,6 +561,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     } else {
       get().showOsd(`▶ ${name} tựa lưng cùng bạn xem màn hình TV`);
     }
+  },
+
+  updateCompanionTuning: (patch) => {
+    const nextSettings = { ...get().settings, ...patch };
+    set({ settings: nextSettings });
+    persistSettingsDebounced(nextSettings);
+  },
+
+  resetCompanionTuning: () => {
+    playButtonPress(get().sfxEnabled);
+    const nextSettings = {
+      ...get().settings,
+      companionOffsetX: 0,
+      companionOffsetY: 0,
+      companionScale: 1,
+      companionBrightness: 1,
+      companionHatOff: false,
+    };
+    set({ settings: nextSettings });
+    persistSettingsDebounced(nextSettings);
+    get().showOsd('↺ ĐÃ ĐẶT LẠI VỊ TRÍ, ĐỘ SÁNG & MŨ MẶC ĐỊNH');
   },
 
   refreshMoodPreview: () => {

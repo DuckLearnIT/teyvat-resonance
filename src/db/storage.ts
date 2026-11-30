@@ -47,6 +47,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   companionId: 'furina',
   companionSeat: 'center',
   companionPosture: 'tv',
+  companionOffsetX: 0,
+  companionOffsetY: 0,
+  companionScale: 1,
+  companionBrightness: 1,
+  companionHatOff: false,
 };
 
 let dbPromise: Promise<IDBPDatabase<TeyvatResonanceDB>> | null = null;

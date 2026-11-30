@@ -11,6 +11,9 @@ export interface CompanionSpec {
   pmxFile: string;
   avatarPath: string;
   patLines: string[];
+  caressLines?: string[];
+  ahogeLines?: string[];
+  poutLines?: string[];
   favoriteRegions?: string[];
 }
 
@@ -38,9 +41,27 @@ export const COMPANION_ROSTER: CompanionSpec[] = [
     avatarPath: 'gi/Genshin/Furina.png',
     favoriteRegions: ['Fontaine'],
     patLines: [
-      'Furina: "Hì~ cứ xoa đầu thoải mái, nhưng nhớ bật thêm một bản nhạc Fontaine nhé!"',
-      'Furina: "Ngồi tựa thế này xem TV ấm ghê... Thêm bánh ngọt nữa là điểm 10!"',
-      'Furina: "Suỵt~ đoạn giai điệu này hay cực kỳ, nghe cùng ta đi!"',
+      'Furina: "Hì~ tay chồng ấm thật đấy, cứ xoa đầu em thế này mãi nhé!"',
+      'Furina: "Ở ngoài phải diễn vai đại minh tinh cả ngày... về ngồi gọn trong lòng anh thế này là thích nhất~"',
+      'Furina: "Ưm~ thêm một miếng bánh kem dâu với nghe nhạc đêm cùng anh nữa là điểm 10 tuyệt đối!"',
+      'Furina: "Suỵt~ đoạn giai điệu này lãng mạn cực kỳ, ôm em chặt thêm chút đi!"',
+      'Furina: "Hehe, chỗ ngồi độc quyền trong lòng chồng êm hơn cả ghế VIP viện ca kịch Epiclese luôn!"',
+    ],
+    caressLines: [
+      'Furina: "Ưm... anh vuốt má làm mặt em nóng bừng lên rồi nè... Không được cười em đâu đấy!"',
+      'Furina: "Nắm tay em thế này nhé... Đêm nay chẳng cần sân khấu nào nữa, chỉ cần có anh thôi~"',
+      'Furina: "Tim anh đang đập nhanh hơn nhịp bài hát rồi kìa... Em nghe thấy hết đó nha~♥"',
+      'Furina: "Cứ chiều em thế này là em quen thói làm nũng suốt ngày luôn cho xem~"',
+    ],
+    ahogeLines: [
+      'Furina: "Á! Đ-Đừng có búng chỏm tóc ngốc của em mà! Rối hết tóc vợ bây giờ~!"',
+      'Furina: "Hứ, chỏm tóc này cứ thấy anh là tự động vẫy tít lên, không giấu nổi cảm xúc gì hết!"',
+      'Furina: "Này nhé~ chỉ một mình anh mới được phép chạm vào chỏm tóc này của quý cô Furina thôi đấy!"',
+    ],
+    poutLines: [
+      'Furina: "Hứ~ nhìn màn hình TV chăm chú dữ ha, bộ TV đẹp hơn vợ đang ngồi ngay đây hả?!"',
+      'Furina: "Ơ kìa~ ngồi trong lòng nãy giờ mà chưa được xoa đầu cái nào, dỗi 5 phút luôn!"',
+      'Furina: "Hừm! Muốn em hết dỗi thì mau xoa đầu rồi bật ngay một bản nhạc Fontaine đền đi~"',
     ],
   },
   {

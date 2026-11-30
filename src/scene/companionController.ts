@@ -18,32 +18,52 @@ import { loadPmxCharacter, type LoadedPmxCharacter } from './pmxLoader';
 
 const SEAT_CONFIG: Record<
   CompanionSeat,
-  { px: number; crownPy: number; depth: number; turnSign: 1 | -1; baseInwardYaw: number }
+  { px: number; bottomLiftPy: number; depth: number; baseInwardYaw: number }
 > = {
-  center: { px: 885, crownPy: 706, depth: 26.5, turnSign: 1, baseInwardYaw: 0.25 },
-  left: { px: 500, crownPy: 604, depth: 26.8, turnSign: 1, baseInwardYaw: 0.36 },
-  right: { px: 1500, crownPy: 608, depth: 26.8, turnSign: -1, baseInwardYaw: 0.34 },
+  // Balanced default height: lifts head/hat/curls/collar cleanly into view on wide 1920x920 screens
+  // while keeping the CRT TV screen above unobstructed! (Fine-tunable anytime via POV Settings).
+  center: { px: 880, bottomLiftPy: 158, depth: 26.5, baseInwardYaw: 0.25 },
+  left: { px: 495, bottomLiftPy: 205, depth: 26.8, baseInwardYaw: 0.36 },
+  right: { px: 1505, bottomLiftPy: 200, depth: 26.8, baseInwardYaw: 0.34 },
 };
 
 /** Life-size human POV scale right in front of the viewer's chest/lap (~26.5cm away). */
-const MODEL_WORLD_SCALE = 1.45;
+const MODEL_WORLD_SCALE = 1.42;
 
-export type ReactionKind = 'none' | 'smile_turn' | 'curious_peek' | 'cozy_snuggle' | 'music_bop';
+export type ReactionKind =
+  | 'none'
+  | 'smile_turn'
+  | 'curious_peek'
+  | 'cozy_snuggle'
+  | 'cheek_caress'
+  | 'wink_tehe'
+  | 'cute_pout'
+  | 'ahoge_boing'
+  | 'music_bop';
+
+export type HitZone = 'head' | 'shoulder' | 'ahoge';
 
 export interface CompanionUpdateInput {
   nowSec: number;
   dt: number;
   tvOn: boolean;
+  tvBooted: boolean;
   isPlaying: boolean;
   currentTrack: Track | null;
   moodAccentHex: string;
   cameraPos: Vector3;
+  visibleBottomPy: number;
   holdingOrInsertingTape: boolean;
-  hoveredZone: 'head' | 'shoulder' | null;
+  hoveredZone: HitZone | null;
+  offsetX: number;
+  offsetY: number;
+  userScale: number;
+  brightness: number;
+  hatOff: boolean;
 }
 
 const CURIOUS_TAP_LINES: Record<string, string> = {
-  furina: 'Furina: "Hửm? Gọi ta có chuyện gì thế? Muốn chọn cuộn băng khác hả?"',
+  furina: 'Furina: "Ơi~ chồng gọi em hả? Muốn đổi cuộn băng mới hay muốn ôm em chặt hơn nè~?"',
   columbina: 'Columbina: "Hửm...? Bạn vừa chạm nhẹ vào vai mình phải không~?"',
   hutao: 'Hu Tao: "Ơ kìa~ chọt vai hù bổn đường chủ hả? Bật bài nào sôi động đi!"',
   raiden: 'Ei: "Ngươi cần gì sao? Ta vẫn đang chăm chú lắng nghe bản nhạc này."',
@@ -63,10 +83,17 @@ const CURIOUS_TAP_LINES: Record<string, string> = {
   blackswan: 'Black Swan: "Fufu~ ánh mắt cưng đang muốn nói điều gì kìa?"',
 };
 
+const FURINA_WINK_LINES = [
+  'Furina: "Ehe~ nháy mắt tặng riêng cho khán giả VIP số một của đời em đó nha~★"',
+  'Furina: "Sao nào~ nhìn vợ ở cự ly gần thế này thấy tim đập thình thịch chưa?"',
+  'Furina: "Hì hì~ tối nay quý cô Furina chỉ biểu diễn độc quyền cho một mình anh thôi!"',
+];
+
 export class CompanionController {
   readonly rootGroup = new Group();
   readonly headHitMesh: Mesh;
   readonly shoulderHitMesh: Mesh;
+  readonly ahogeHitMesh: Mesh;
   readonly hitMeshes: Mesh[];
 
   private activeId: CompanionId = 'none';
@@ -76,25 +103,34 @@ export class CompanionController {
   private abortCtrl: AbortController | null = null;
   private isLoadingModel = false;
 
-  // Smart multi-gesture interaction state (NEVER triggers turn on passive hover!)
+  // Smart multi-gesture interaction & emotion state
   private reactionKind: ReactionKind = 'none';
   private reactionUntilSec = -10;
-  private turnBlend = 0; // 0 = facing TV, 1 = turned over shoulder facing viewer
-  private snuggleBlend = 0; // 0 = normal seated, 1 = snuggled deeper back against chest
-  private sleepBlend = 0; // 0 = awake, 1 = eyes closed resting against chest
-  private bopBlend = 0; // Happy rhythmic nod when new tape starts or liked
+  private talkUntilSec = -10;
+  private ahogeBoingUntilSec = -10;
 
-  // Active press-and-drag head-rubbing state
+  private turnBlend = 0; // 0 = facing TV, 1 = turned facing viewer
+  private snuggleBlend = 0; // 0 = normal seated, 1 = nestled deeper into chest
+  private caressBlend = 0; // 0 = arms in lap, 1 = hand raised tenderly near cheek
+  private sleepBlend = 0;
+  private bopBlend = 0;
+
+  // Active press-and-drag stroking state
   private isRubbingHead = false;
-  private rubOffsetNorm = 0; // -1..1 horizontal hand stroke
+  private rubOffsetNorm = 0;
   private rubStrokeTravel = 0;
 
-  // Subtle passive hover awareness (only tiny 2° ear/head perk after 250ms, zero head turn!)
+  // Subtle passive hover awareness (never auto-spins!)
   private hoverDwellSec = 0;
   private hoverPerkBlend = 0;
   private duckBlend = 0;
   private beatPhase = 0;
+
   private patLineIndex = 0;
+  private caressLineIndex = 0;
+  private ahogeLineIndex = 0;
+  private poutLineIndex = 0;
+  private winkLineIndex = 0;
   private tapCycle = 0;
 
   // Natural eye-blink state
@@ -123,7 +159,11 @@ export class CompanionController {
       depthWrite: false,
     });
 
-    this.headHitMesh = new Mesh(new SphereGeometry(3.6, 14, 12), hitMat);
+    this.ahogeHitMesh = new Mesh(new SphereGeometry(1.75, 10, 8), hitMat);
+    this.ahogeHitMesh.visible = false;
+    this.ahogeHitMesh.userData = { kind: 'companion', zone: 'ahoge' };
+
+    this.headHitMesh = new Mesh(new SphereGeometry(3.5, 14, 12), hitMat);
     this.headHitMesh.visible = false;
     this.headHitMesh.userData = { kind: 'companion', zone: 'head' };
 
@@ -131,9 +171,11 @@ export class CompanionController {
     this.shoulderHitMesh.visible = false;
     this.shoulderHitMesh.userData = { kind: 'companion', zone: 'shoulder' };
 
+    scene.add(this.ahogeHitMesh);
     scene.add(this.headHitMesh);
     scene.add(this.shoulderHitMesh);
-    this.hitMeshes = [this.headHitMesh, this.shoulderHitMesh];
+    // Order ahoge first so touching Furina's top curl hits 'ahoge' cleanly!
+    this.hitMeshes = [this.ahogeHitMesh, this.headHitMesh, this.shoulderHitMesh];
   }
 
   get currentSpec(): CompanionSpec | null {
@@ -145,14 +187,21 @@ export class CompanionController {
     return this.activeId !== 'none' && this.character !== null;
   }
 
+  get hasHatToggle(): boolean {
+    return Boolean(this.character?.hatBone);
+  }
+
   get loading(): boolean {
     return this.isLoadingModel;
   }
 
   get isAnimatingReaction(): boolean {
+    const now = performance.now() / 1000;
     return (
       this.isRubbingHead ||
-      performance.now() / 1000 < this.reactionUntilSec + 0.8
+      now < this.reactionUntilSec + 0.8 ||
+      now < this.talkUntilSec + 0.3 ||
+      now < this.ahogeBoingUntilSec + 0.3
     );
   }
 
@@ -165,6 +214,7 @@ export class CompanionController {
   setPosture(posture: CompanionPosture) {
     if (this.activePosture === posture) return;
     this.activePosture = posture;
+    this.talkUntilSec = performance.now() / 1000 + 2.2;
     this.onRequestRender();
   }
 
@@ -182,12 +232,16 @@ export class CompanionController {
       this.character.dispose();
       this.character = null;
     }
+    this.ahogeHitMesh.visible = false;
     this.headHitMesh.visible = false;
     this.shoulderHitMesh.visible = false;
     this.reactionKind = 'none';
     this.reactionUntilSec = -10;
+    this.talkUntilSec = -10;
+    this.ahogeBoingUntilSec = -10;
     this.turnBlend = this.activePosture === 'chat' ? 1 : 0;
     this.snuggleBlend = 0;
+    this.caressBlend = 0;
     this.isRubbingHead = false;
     this.hasInitialPos = false;
 
@@ -227,6 +281,7 @@ export class CompanionController {
         this.rootGroup.add(loaded.group);
         this.headHitMesh.visible = true;
         this.shoulderHitMesh.visible = true;
+        this.ahogeHitMesh.visible = loaded.ahogeBones.length > 0;
         this.onRequestRender();
       })
       .catch((err) => {
@@ -237,7 +292,7 @@ export class CompanionController {
       });
   }
 
-  /** Press-and-hold head stroking start. */
+  /** Press-and-hold head / cheek stroking start. */
   beginHeadRub() {
     if (!this.character) return;
     this.isRubbingHead = true;
@@ -249,7 +304,6 @@ export class CompanionController {
     this.onRequestRender();
   }
 
-  /** Updates live head tilt while user holds mouse button & strokes left/right. */
   updateHeadRub(deltaX: number) {
     if (!this.isRubbingHead) return;
     this.rubStrokeTravel += Math.abs(deltaX);
@@ -257,44 +311,167 @@ export class CompanionController {
     this.onRequestRender();
   }
 
-  /** Ends active head stroke; if user genuinely stroked her head (>35px), she turns & smiles! */
   endHeadRub(nowSec: number): string | null {
     if (!this.isRubbingHead) return null;
+    const wasPouting = nowSec < this.reactionUntilSec && this.reactionKind === 'cute_pout';
     this.isRubbingHead = false;
     this.rubOffsetNorm = 0;
-    if (this.rubStrokeTravel >= 32) {
+    if (this.rubStrokeTravel >= 28) {
+      if (wasPouting && this.activeId === 'furina') {
+        this.reactionKind = 'smile_turn';
+        this.reactionUntilSec = nowSec + 3.8;
+        this.talkUntilSec = nowSec + 2.6;
+        this.ahogeBoingUntilSec = nowSec + 2.4;
+        this.onRequestRender();
+        return 'Furina: "Hì hì~ dỗi xíu cho anh dỗ thôi, thương chồng nhất trên đời mà~♥"';
+      }
+      if (this.activePosture === 'chat' && this.currentSpec?.caressLines?.length) {
+        return this.triggerCheekCaress(nowSec);
+      }
       return this.triggerHeadPat(nowSec);
     }
     this.onRequestRender();
     return null;
   }
 
-  /** Explicit warm head-pat reaction (from hold-rub or CRT button). */
+  /** Explicit warm head-pat reaction. */
   triggerHeadPat(nowSec: number): string | null {
     const spec = this.currentSpec;
     if (!spec || !this.character) return null;
-    if (this.activePosture === 'sleep') {
-      this.activePosture = 'tv';
-    }
+    if (this.activePosture === 'sleep') this.activePosture = 'tv';
     this.reactionKind = 'smile_turn';
-    this.reactionUntilSec = nowSec + 3.6;
+    this.reactionUntilSec = nowSec + 3.8;
+    this.talkUntilSec = nowSec + 2.6;
+    if (this.character.ahogeBones.length > 0) {
+      this.ahogeBoingUntilSec = nowSec + 2.2;
+    }
     const line = spec.patLines[this.patLineIndex % spec.patLines.length];
     this.patLineIndex += 1;
     this.onRequestRender();
     return line;
   }
 
-  /** Smart varied tap reaction when user clicks once on head or shoulder! */
-  triggerSmartTap(zone: 'head' | 'shoulder', nowSec: number): string | null {
+  /** Tender cheek-caress & hand-hold reaction (especially rich for Wifey Furina!). */
+  triggerCheekCaress(nowSec: number): string | null {
     const spec = this.currentSpec;
     if (!spec || !this.character) return null;
+    if (this.activePosture === 'sleep') this.activePosture = 'chat';
+    this.reactionKind = 'cheek_caress';
+    this.reactionUntilSec = nowSec + 4.2;
+    this.talkUntilSec = nowSec + 2.8;
+    if (this.character.ahogeBones.length > 0) {
+      this.ahogeBoingUntilSec = nowSec + 2.6;
+    }
+    const pool = spec.caressLines?.length ? spec.caressLines : spec.patLines;
+    const line = pool[this.caressLineIndex % pool.length];
+    this.caressLineIndex += 1;
+    this.onRequestRender();
+    return line;
+  }
+
+  /** Flicking / poking Furina's iconic ahoge curl (`DM_0_1..DM_6_1`)! */
+  triggerAhogeBoing(nowSec: number): string | null {
+    const spec = this.currentSpec;
+    if (!spec || !this.character) return null;
+    if (this.activePosture === 'sleep') this.activePosture = 'tv';
+    this.reactionKind = 'ahoge_boing';
+    this.reactionUntilSec = nowSec + 3.5;
+    this.ahogeBoingUntilSec = nowSec + 3.2;
+    this.talkUntilSec = nowSec + 2.6;
+    const pool = spec.ahogeLines?.length ? spec.ahogeLines : spec.patLines;
+    const line = pool[this.ahogeLineIndex % pool.length];
+    this.ahogeLineIndex += 1;
+    this.onRequestRender();
+    return line;
+  }
+
+  /** Cute bratty-sweet sulky pout (`じと目` + `口角下げ` + drooping ahoge)! */
+  triggerCutePout(nowSec: number): string | null {
+    const spec = this.currentSpec;
+    if (!spec || !this.character) return null;
+    if (this.activePosture === 'sleep') this.activePosture = 'tv';
+    this.reactionKind = 'cute_pout';
+    this.reactionUntilSec = nowSec + 5.4;
+    this.talkUntilSec = nowSec + 2.8;
+    const pool = spec.poutLines?.length ? spec.poutLines : spec.patLines;
+    const line = pool[this.poutLineIndex % pool.length];
+    this.poutLineIndex += 1;
+    this.onRequestRender();
+    return line;
+  }
+
+  /** Smart varied tap reaction when user clicks once on ahoge, head, or shoulder! */
+  triggerSmartTap(zone: HitZone, nowSec: number): string | null {
+    const spec = this.currentSpec;
+    if (!spec || !this.character) return null;
+
+    if (zone === 'ahoge') {
+      return this.triggerAhogeBoing(nowSec);
+    }
+
+    // If she was sulking/pouting and you tap her to make up -> instant happy forgive!
+    if (nowSec < this.reactionUntilSec && this.reactionKind === 'cute_pout' && spec.id === 'furina') {
+      this.reactionKind = 'smile_turn';
+      this.reactionUntilSec = nowSec + 3.8;
+      this.talkUntilSec = nowSec + 2.5;
+      this.ahogeBoingUntilSec = nowSec + 2.4;
+      this.onRequestRender();
+      return 'Furina: "Ehe~ dỗ nhanh thế thì tha lỗi cho anh liền đó! Yêu anh nhất~♥"';
+    }
 
     if (this.activePosture === 'sleep') {
       this.activePosture = 'tv';
       this.reactionKind = 'curious_peek';
-      this.reactionUntilSec = nowSec + 3.2;
+      this.reactionUntilSec = nowSec + 3.4;
+      this.talkUntilSec = nowSec + 2.4;
       this.onRequestRender();
-      return `${spec.shortName}: "Ưm... mình ngủ quên mất, nghe tiếp cùng bạn nè~"`;
+      return spec.id === 'furina'
+        ? 'Furina: "Ưm... em ngủ quên trong lòng anh mất... Ôm em thêm xíu nữa đi~"'
+        : `${spec.shortName}: "Ưm... mình ngủ quên mất, nghe tiếp cùng bạn nè~"`;
+    }
+
+    // Furina gets a rich 6-step bespoke cycle (Smile -> Cheek Caress -> Playful Wink -> Curious -> Snuggle -> Cute Pout!)
+    if (spec.id === 'furina') {
+      const step = this.tapCycle % 6;
+      this.tapCycle += 1;
+      if (zone === 'shoulder' && step % 2 === 1) {
+        this.reactionKind = 'cozy_snuggle';
+        this.reactionUntilSec = nowSec + 3.6;
+        this.talkUntilSec = nowSec + 2.4;
+        this.ahogeBoingUntilSec = nowSec + 2.0;
+        this.onRequestRender();
+        return 'Furina: "Hì~ tựa sát vào ngực chồng thế này ấm ơi là ấm luôn~♥"';
+      }
+      switch (step) {
+        case 0:
+          return this.triggerHeadPat(nowSec);
+        case 1:
+          return this.triggerCheekCaress(nowSec);
+        case 2: {
+          this.reactionKind = 'wink_tehe';
+          this.reactionUntilSec = nowSec + 3.6;
+          this.talkUntilSec = nowSec + 2.5;
+          this.ahogeBoingUntilSec = nowSec + 2.2;
+          const line = FURINA_WINK_LINES[this.winkLineIndex % FURINA_WINK_LINES.length];
+          this.winkLineIndex += 1;
+          this.onRequestRender();
+          return line;
+        }
+        case 3:
+          this.reactionKind = 'curious_peek';
+          this.reactionUntilSec = nowSec + 3.4;
+          this.talkUntilSec = nowSec + 2.4;
+          this.onRequestRender();
+          return CURIOUS_TAP_LINES.furina;
+        case 4:
+          this.reactionKind = 'cozy_snuggle';
+          this.reactionUntilSec = nowSec + 3.6;
+          this.talkUntilSec = nowSec + 2.4;
+          this.onRequestRender();
+          return 'Furina: "Cứ ngồi yên cho em dựa lưng nghe hết bài này nha chồng yêu~"';
+        default:
+          return this.triggerCutePout(nowSec);
+      }
     }
 
     const step = this.tapCycle % 3;
@@ -303,6 +480,7 @@ export class CompanionController {
     if (zone === 'shoulder' || step === 1) {
       this.reactionKind = 'curious_peek';
       this.reactionUntilSec = nowSec + 3.3;
+      this.talkUntilSec = nowSec + 2.3;
       this.onRequestRender();
       return CURIOUS_TAP_LINES[spec.id] ?? spec.patLines[0];
     }
@@ -318,18 +496,40 @@ export class CompanionController {
   }
 
   /** Context-aware room reaction when user inserts a VHS tape or likes a track! */
-  triggerRoomMusicEvent(event: 'tape_insert' | 'like_track', track: Track | null, nowSec: number): string | null {
+  triggerRoomMusicEvent(
+    event: 'tape_insert' | 'like_track',
+    track: Track | null,
+    nowSec: number,
+  ): string | null {
     const spec = this.currentSpec;
     if (!spec || !this.character || this.activePosture === 'sleep') return null;
 
     if (event === 'tape_insert') {
       this.reactionKind = 'music_bop';
-      this.reactionUntilSec = nowSec + 2.4;
+      this.reactionUntilSec = nowSec + 2.5;
+      if (this.character.ahogeBones.length > 0) {
+        this.ahogeBoingUntilSec = nowSec + 2.0;
+      }
       this.onRequestRender();
+
+      if (spec.id === 'furina' && track) {
+        if (track.title.toLowerCase().includes('vaguelette')) {
+          this.reactionKind = 'cheek_caress';
+          this.reactionUntilSec = nowSec + 4.4;
+          this.talkUntilSec = nowSec + 3.0;
+          return '♥ Furina: "La vaguelette kìa...! Để em khẽ hát bản nhạc này tặng riêng mình anh nhé~♪"';
+        }
+        if (track.region.toLowerCase().includes('fontaine')) {
+          this.talkUntilSec = nowSec + 2.4;
+          return `♥ Furina: "A, giai điệu Fontaine thân thương quá! Anh tâm lý số một luôn~"`;
+        }
+      }
+
       const isHomeRegion =
         track &&
         spec.favoriteRegions?.some((r) => track.region.toLowerCase().includes(r.toLowerCase()));
       if (isHomeRegion) {
+        this.talkUntilSec = nowSec + 2.2;
         return `♥ ${spec.shortName}: "Oa, giai điệu ${track?.region} quen thuộc quá kìa~♪"`;
       }
       return null;
@@ -337,9 +537,12 @@ export class CompanionController {
 
     if (event === 'like_track') {
       this.reactionKind = 'smile_turn';
-      this.reactionUntilSec = nowSec + 2.6;
+      this.reactionUntilSec = nowSec + 2.8;
+      this.talkUntilSec = nowSec + 2.2;
       this.onRequestRender();
-      return `♥ ${spec.shortName}: "Bản nhạc này hay thật đấy, mình cũng thích lắm!"`;
+      return spec.id === 'furina'
+        ? '♥ Furina: "Hì~ bài nào chồng thích em cũng nhớ hết vào danh sách yêu thích của hai đứa rồi!"'
+        : `♥ ${spec.shortName}: "Bản nhạc này hay thật đấy, mình cũng thích lắm!"`;
     }
 
     return null;
@@ -379,58 +582,85 @@ export class CompanionController {
       nowSec,
       dt,
       tvOn,
+      tvBooted,
       isPlaying,
       currentTrack,
       moodAccentHex,
       cameraPos,
+      visibleBottomPy,
       holdingOrInsertingTape,
       hoveredZone,
+      offsetX,
+      offsetY,
+      userScale,
+      brightness,
+      hatOff,
     } = input;
 
     const char = this.character;
     if (!char || this.activeId === 'none') {
+      this.ahogeHitMesh.visible = false;
       this.headHitMesh.visible = false;
       this.shoulderHitMesh.visible = false;
       return;
     }
     this.headHitMesh.visible = true;
     this.shoulderHitMesh.visible = true;
+    this.ahogeHitMesh.visible = char.ahogeBones.length > 0;
 
-    // 1. Update Cozy Dark-Room 2D Anime Cel Palette & Live CRT Phosphor Rim!
+    // Apply Hat Toggle cleanly (e.g. taking off Furina's formal top hat while lounging at home!)
+    if (char.hatBone) {
+      char.hatBone.scale.setScalar(hatOff ? 0.0001 : 1.0);
+    }
+
+    const clampedScale = MathUtils.clamp(userScale || 1, 0.6, 1.75);
+    const effectiveWorldScale = MODEL_WORLD_SCALE * clampedScale;
+    char.group.scale.setScalar(effectiveWorldScale);
+    this.headHitMesh.scale.setScalar(clampedScale);
+    this.shoulderHitMesh.scale.setScalar(clampedScale);
+    this.ahogeHitMesh.scale.setScalar(clampedScale);
+
+    // 1. True-Gamma Calibrated Dark-Room 2D Cel Palette (matches #16262f ZZZ room luminance!)
+    // Perceptual gamma curve on user brightness slider (1.0 = exact room match)
+    const userGammaScale = Math.pow(MathUtils.clamp(brightness || 1, 0.45, 1.65), 1.85);
+    const bootDim = tvBooted ? 1.0 : 0.82;
+    const lumMul = userGammaScale * bootDim;
+
     this.tmpColor.set(moodAccentHex || '#5ab8ff');
     const u = char.animeUniforms;
     if (!tvOn) {
-      // TV switched off: deep midnight moonlight 2D anime palette (zero CRT rim)
-      u.uNightShadow.value.set(0.28, 0.33, 0.44);
-      u.uNightLit.value.set(0.40, 0.46, 0.58);
-      u.uFaceTint.value.set(0.44, 0.49, 0.60);
+      // TV powered off: deep midnight bedroom darkness (~0.24-0.34 sRGB)
+      u.uNightShadow.value.set(0.045 * userGammaScale, 0.062 * userGammaScale, 0.092 * userGammaScale);
+      u.uNightLit.value.set(0.085 * userGammaScale, 0.115 * userGammaScale, 0.160 * userGammaScale);
+      u.uFaceTint.value.set(0.105 * userGammaScale, 0.132 * userGammaScale, 0.180 * userGammaScale);
       u.uRimStrength.value = 0.0;
-      u.uOutlineDim.value = 0.45;
+      u.uOutlineDim.value = 0.20 * userGammaScale;
     } else {
-      // Dark room lit by CRT TV: moody midnight-indigo cel shadow + CRT-tinted 2D lit plane + crisp phosphor rim!
+      // Cozy dark room lit by CRT TV: ~0.40 sRGB cel shadow / ~0.56 sRGB CRT-lit plane
       u.uNightShadow.value.set(
-        0.40 + this.tmpColor.r * 0.05,
-        0.47 + this.tmpColor.g * 0.05,
-        0.61 + this.tmpColor.b * 0.06,
+        (0.105 + this.tmpColor.r * 0.025) * lumMul,
+        (0.142 + this.tmpColor.g * 0.025) * lumMul,
+        (0.195 + this.tmpColor.b * 0.030) * lumMul,
       );
       u.uNightLit.value.set(
-        0.63 + this.tmpColor.r * 0.12,
-        0.68 + this.tmpColor.g * 0.12,
-        0.78 + this.tmpColor.b * 0.11,
+        (0.215 + this.tmpColor.r * 0.065) * lumMul,
+        (0.265 + this.tmpColor.g * 0.065) * lumMul,
+        (0.325 + this.tmpColor.b * 0.065) * lumMul,
       );
       u.uFaceTint.value.set(
-        0.71 + this.tmpColor.r * 0.08,
-        0.74 + this.tmpColor.g * 0.07,
-        0.82 + this.tmpColor.b * 0.08,
+        (0.250 + this.tmpColor.r * 0.050) * lumMul,
+        (0.280 + this.tmpColor.g * 0.048) * lumMul,
+        (0.335 + this.tmpColor.b * 0.052) * lumMul,
       );
       u.uRimColor.value.set(this.tmpColor.r, this.tmpColor.g, this.tmpColor.b);
-      const pulse = isPlaying ? 0.36 + Math.sin(nowSec * 4.4) * 0.06 : 0.26;
-      u.uRimStrength.value = pulse;
-      u.uOutlineDim.value = 0.66;
+      const pulse = isPlaying ? 0.16 + Math.sin(nowSec * 4.4) * 0.035 : 0.11;
+      u.uRimStrength.value = pulse * bootDim;
+      u.uOutlineDim.value = Math.min(0.85, 0.30 * lumMul);
     }
 
     const seatCfg = SEAT_CONFIG[this.activeSeat] ?? SEAT_CONFIG.center;
-    const sign = seatCfg.turnSign;
+    const finalPx = seatCfg.px + (offsetX || 0);
+    const sign: 1 | -1 = finalPx <= 1060 ? 1 : -1;
 
     // 2. Evaluate Active Reaction & Posture Blends
     const reactionActive = nowSec < this.reactionUntilSec;
@@ -441,23 +671,32 @@ export class CompanionController {
     const wantTurn =
       this.activePosture === 'chat' ||
       (reactionActive &&
-        (this.reactionKind === 'smile_turn' || this.reactionKind === 'curious_peek'));
+        (this.reactionKind === 'smile_turn' ||
+          this.reactionKind === 'curious_peek' ||
+          this.reactionKind === 'cheek_caress' ||
+          this.reactionKind === 'wink_tehe' ||
+          this.reactionKind === 'cute_pout' ||
+          this.reactionKind === 'ahoge_boing'));
     const wantSnuggle =
       this.isRubbingHead ||
       this.activePosture === 'sleep' ||
       !tvOn ||
-      (reactionActive && this.reactionKind === 'cozy_snuggle');
+      (reactionActive &&
+        (this.reactionKind === 'cozy_snuggle' || this.reactionKind === 'cheek_caress'));
+    const wantCaress =
+      (this.isRubbingHead && this.activePosture === 'chat') ||
+      (reactionActive && this.reactionKind === 'cheek_caress');
     const wantSleep = this.activePosture === 'sleep' || !tvOn;
     const wantBop = reactionActive && this.reactionKind === 'music_bop';
 
-    this.turnBlend += ((wantTurn ? 1 : 0) - this.turnBlend) * (1 - Math.exp(-dt * (wantTurn ? 4.8 : 2.6)));
-    this.snuggleBlend += ((wantSnuggle ? 1 : 0) - this.snuggleBlend) * (1 - Math.exp(-dt * 4.2));
+    this.turnBlend += ((wantTurn ? 1 : 0) - this.turnBlend) * (1 - Math.exp(-dt * (wantTurn ? 6.4 : 3.0)));
+    this.snuggleBlend += ((wantSnuggle ? 1 : 0) - this.snuggleBlend) * (1 - Math.exp(-dt * 4.5));
+    this.caressBlend += ((wantCaress ? 1 : 0) - this.caressBlend) * (1 - Math.exp(-dt * 6.0));
     this.sleepBlend += ((wantSleep ? 1 : 0) - this.sleepBlend) * (1 - Math.exp(-dt * 3.0));
     this.bopBlend += ((wantBop ? 1 : 0) - this.bopBlend) * (1 - Math.exp(-dt * 6.0));
     this.duckBlend +=
       ((holdingOrInsertingTape ? 1 : 0) - this.duckBlend) * (1 - Math.exp(-dt * 7));
 
-    // Passive hover: ONLY after dwelling >250ms, tiny 2° subtle ear/head awareness (NEVER turns head!)
     if (hoveredZone !== null && !this.isRubbingHead) {
       this.hoverDwellSec += dt;
     } else {
@@ -468,111 +707,166 @@ export class CompanionController {
 
     const turnSmooth = this.turnBlend * this.turnBlend * (3 - 2 * this.turnBlend);
 
-    // 3. Life-Size Foreground Lap Anchor
-    const duckExtraPy = this.duckBlend * 68;
-    const snuggleExtraPy = this.snuggleBlend * 14;
-    const anchorAtCrown = P(
-      seatCfg.px,
-      seatCfg.crownPy + duckExtraPy + snuggleExtraPy,
-      seatCfg.depth - this.snuggleBlend * 0.85,
+    // 3. Viewport-Bottom-Aware Head Anchor + Live User Offset/Scale Sliders
+    const effectiveBottomPy = Math.min(1130, Math.max(920, visibleBottomPy));
+    const defaultHeadPy = effectiveBottomPy - seatCfg.bottomLiftPy;
+    const duckExtraPy = this.duckBlend * 60;
+    const snuggleExtraPy = this.snuggleBlend * 10;
+    const finalHeadPy = defaultHeadPy - (offsetY || 0) + duckExtraPy + snuggleExtraPy;
+
+    const anchorAtHead = P(
+      finalPx,
+      finalHeadPy,
+      seatCfg.depth - this.snuggleBlend * 0.9,
     );
-    const crownWorldOffset = char.metrics.crownY * MODEL_WORLD_SCALE;
+    const headWorldOffset = char.metrics.headY * effectiveWorldScale;
 
     this.targetSeatWorld.set(
-      anchorAtCrown.x + cameraPos.x * 0.44,
-      anchorAtCrown.y - crownWorldOffset + cameraPos.y * 0.38,
-      anchorAtCrown.z,
+      anchorAtHead.x + cameraPos.x * 0.44,
+      anchorAtHead.y - headWorldOffset + cameraPos.y * 0.38,
+      anchorAtHead.z,
     );
 
     if (!this.hasInitialPos) {
       this.smoothedRootPos.copy(this.targetSeatWorld);
       this.hasInitialPos = true;
     } else {
-      this.smoothedRootPos.lerp(this.targetSeatWorld, 1 - Math.exp(-dt * 10));
+      this.smoothedRootPos.lerp(this.targetSeatWorld, 1 - Math.exp(-dt * 11));
     }
 
-    // 4. Music-Reactive Sway, Breathing & Head-Rub Physics
+    // 4. Organic Breathing, Heartbeat Micro-Motion & Music Sway
     const tempo = currentTrack?.features.tempo ?? 0.45;
     const energy = currentTrack?.features.energy ?? 0.4;
-    const beatHz = wantSleep ? 0.16 : isPlaying ? 0.82 + tempo * 0.92 : 0.24;
+    const beatHz = wantSleep ? 0.16 : isPlaying ? 0.82 + tempo * 0.92 : 0.26;
     this.beatPhase += dt * beatHz * Math.PI * 2;
 
-    const musicAmp = wantSleep ? 0.06 : isPlaying ? 0.42 + energy * 0.52 : 0.10;
-    const dampTurn = 1 - turnSmooth * 0.55;
+    const musicAmp = wantSleep ? 0.06 : isPlaying ? 0.42 + energy * 0.52 : 0.12;
+    const dampTurn = 1 - turnSmooth * 0.52;
 
-    const breathRate = wantSleep ? 1.05 : 1.65;
+    const breathRate = wantSleep ? 1.05 : 1.72;
     const breathSin = Math.sin(nowSec * breathRate);
+    const breathCos = Math.cos(nowSec * breathRate * 0.5);
     const swayRoll = Math.sin(this.beatPhase * 0.5) * 0.052 * musicAmp * dampTurn;
     const beatNod =
       Math.abs(Math.sin(this.beatPhase)) * 0.035 * musicAmp * dampTurn +
       this.bopBlend * Math.abs(Math.sin(nowSec * 9.5)) * 0.085;
 
-    // Live interactive head-stroke tilt following user's held mouse drag!
     const activeRubRoll = this.isRubbingHead ? this.rubOffsetNorm * 0.14 : 0;
+    const caressLeanRoll = this.caressBlend * -0.10 * sign;
+    const poutTurnAway =
+      reactionActive && this.reactionKind === 'cute_pout' ? 0.28 * sign : 0;
     const snuggleWiggle =
       reactionActive && this.reactionKind === 'cozy_snuggle'
         ? Math.sin(nowSec * 8.5) * 0.045
         : 0;
     const curiousTilt =
-      reactionActive && this.reactionKind === 'curious_peek' ? 0.095 * sign : 0;
+      reactionActive &&
+      (this.reactionKind === 'curious_peek' || this.reactionKind === 'wink_tehe')
+        ? 0.095 * sign
+        : 0;
     const sleepHeadRestRoll = this.sleepBlend * 0.13 * sign;
     const subtleHoverRoll = this.hoverPerkBlend * 0.022 * sign;
 
     this.rootGroup.position.copy(this.smoothedRootPos);
     this.rootGroup.position.y += breathSin * 0.065;
-    const baseRootYaw = sign * (Math.PI - seatCfg.baseInwardYaw);
-    this.rootGroup.rotation.set(0, baseRootYaw, 0);
+    this.rootGroup.position.x += breathCos * 0.025;
 
-    // 5. Spine + Neck + Head Pose Composition
+    // Natural lap pivot: when turning to face you (chat / caress / smile / wink),
+    // she shifts her hips smoothly in your lap instead of straining only her neck!
+    const tvRootYaw = sign * (Math.PI - seatCfg.baseInwardYaw);
+    const facingViewerYaw = sign * 0.62;
+    const activeRootYaw = MathUtils.lerp(tvRootYaw, facingViewerYaw, turnSmooth);
+    this.rootGroup.rotation.set(0, activeRootYaw, 0);
+
+    // 5. Spine + Neck + Head + Tender Hand Caress Pose
     const bones = char.bonesByName;
     const vcrWatchYaw = this.duckBlend * -0.20 * sign;
 
-    const hipTurn = -0.38 * sign * turnSmooth;
-    const spine1Turn = -0.46 * sign * turnSmooth;
-    const spine2Turn = -0.50 * sign * turnSmooth;
+    // Remaining ~0.62 rad distributed gracefully across torso, neck & head for direct eye contact!
+    const spine1Turn = -0.16 * sign * turnSmooth;
+    const spine2Turn = -0.18 * sign * turnSmooth;
     const neckTurn =
-      0.14 * sign * (1 - turnSmooth) - 0.48 * sign * turnSmooth + vcrWatchYaw * 0.5;
+      0.12 * sign * (1 - turnSmooth) - 0.14 * sign * turnSmooth + vcrWatchYaw * 0.5;
     const headTurn =
-      0.14 * sign * (1 - turnSmooth) -
-      0.52 * sign * turnSmooth +
+      0.12 * sign * (1 - turnSmooth) -
+      0.16 * sign * turnSmooth +
+      poutTurnAway +
       vcrWatchYaw * 0.5 +
       (this.isRubbingHead ? this.rubOffsetNorm * 0.08 : 0);
 
     const snuggleRecline = -0.075 * this.snuggleBlend;
-    const spine1Pitch = -0.07 * (1 - turnSmooth) + 0.02 * turnSmooth + snuggleRecline * 0.5 + breathSin * 0.012;
-    const spine2Pitch = -0.06 * (1 - turnSmooth) - 0.04 * turnSmooth + snuggleRecline * 0.5 + breathSin * 0.016;
-    const neckPitch = -0.04 * (1 - turnSmooth) - 0.14 * turnSmooth + snuggleRecline * 0.4 + beatNod * 0.4;
+    const spine1Pitch = -0.07 * (1 - turnSmooth) + 0.02 * turnSmooth + snuggleRecline * 0.5 + breathSin * 0.014;
+    const spine2Pitch = -0.06 * (1 - turnSmooth) - 0.03 * turnSmooth + snuggleRecline * 0.5 + breathSin * 0.018;
+    const neckPitch = -0.04 * (1 - turnSmooth) - 0.09 * turnSmooth + snuggleRecline * 0.4 + beatNod * 0.4;
     const headPitch =
       -0.03 * (1 - turnSmooth) -
-      0.21 * turnSmooth -
-      (this.isRubbingHead ? 0.08 : 0) -
+      0.14 * turnSmooth -
+      (this.isRubbingHead ? 0.07 : 0) +
+      (reactionActive && this.reactionKind === 'cute_pout' ? 0.08 : 0) -
       this.hoverPerkBlend * 0.025 +
       beatNod * 0.6;
 
     const totalRoll =
       swayRoll +
       activeRubRoll +
+      caressLeanRoll +
       snuggleWiggle +
       curiousTilt +
       sleepHeadRestRoll +
       subtleHoverRoll;
 
-    this.setBoneEuler(bones, 'センター', 0, hipTurn, (swayRoll + snuggleWiggle) * 0.25);
+    this.setBoneEuler(bones, 'センター', 0, 0, (swayRoll + snuggleWiggle) * 0.25);
     this.setBoneEuler(bones, '下半身', 0.08, 0, 0);
     this.setBoneEuler(bones, '上半身', spine1Pitch, spine1Turn, (swayRoll + snuggleWiggle) * 0.4);
     this.setBoneEuler(bones, '上半身2', spine2Pitch, spine2Turn, totalRoll * 0.45);
     this.setBoneEuler(bones, '首', neckPitch, neckTurn, totalRoll * 0.55);
     this.setBoneEuler(bones, '頭', headPitch, headTurn, totalRoll);
 
-    this.setBoneEuler(bones, '左肩', 0, 0, -0.12 + breathSin * 0.018 + this.bopBlend * 0.03);
-    this.setBoneEuler(bones, '右肩', 0, 0, 0.12 - breathSin * 0.018 - this.bopBlend * 0.03);
+    this.setBoneEuler(bones, '左肩', 0, 0, -0.12 + breathSin * 0.02 + this.bopBlend * 0.03);
+    this.setBoneEuler(bones, '右肩', 0, 0, 0.12 - breathSin * 0.02 - this.bopBlend * 0.03);
 
-    const eyeYaw = -0.10 * sign * turnSmooth;
+    // Tenderly raise inner hand near chest/cheek during `cheek_caress`!
+    const cBlend = this.caressBlend;
+    if (sign === 1) {
+      this.setBoneEuler(
+        bones,
+        '右腕',
+        MathUtils.lerp(-0.24, -0.78, cBlend),
+        MathUtils.lerp(-0.18, -0.42, cBlend),
+        MathUtils.lerp(0.46, 0.22, cBlend),
+      );
+      this.setBoneEuler(
+        bones,
+        '右ひじ',
+        MathUtils.lerp(-0.52, -1.65, cBlend),
+        MathUtils.lerp(-0.22, -0.35, cBlend),
+        MathUtils.lerp(-0.12, 0.25, cBlend),
+      );
+    } else {
+      this.setBoneEuler(
+        bones,
+        '左腕',
+        MathUtils.lerp(-0.24, -0.78, cBlend),
+        MathUtils.lerp(0.18, 0.42, cBlend),
+        MathUtils.lerp(-0.46, -0.22, cBlend),
+      );
+      this.setBoneEuler(
+        bones,
+        '左ひじ',
+        MathUtils.lerp(-0.52, -1.65, cBlend),
+        MathUtils.lerp(0.22, 0.35, cBlend),
+        MathUtils.lerp(0.12, -0.25, cBlend),
+      );
+    }
+
+    // Lifelike micro-saccade eye gaze tracking viewer
+    const microEyeX = Math.sin(nowSec * 0.9) * 0.015;
+    const eyeYaw = -0.10 * sign * turnSmooth + microEyeX;
     const eyePitch = -0.09 * turnSmooth;
     this.setBoneEuler(bones, '左目', eyePitch, eyeYaw, 0);
     this.setBoneEuler(bones, '右目', eyePitch, eyeYaw, 0);
 
-    // 6. Secondary Hair / Twin-tails / Hat Ribbon Sway
+    // 6. Secondary Hair Sway + Expressive Furina Ahoge (`DM_0_1..DM_6_1`) Physics!
     for (let i = 0; i < char.hairBones.length; i++) {
       const hb = char.hairBones[i];
       const lag = hb.chainDepth * 0.38;
@@ -589,13 +883,30 @@ export class CompanionController {
       hb.bone.quaternion.copy(hb.restQuat).multiply(this.tmpQuat);
     }
 
-    // 7. Expressive Facial Morphs
+    // Furina's iconic ahoge curl wags happily when petted/boinged, sways to music, & droops when pouting/sleeping!
+    const boingRemaining = Math.max(0, this.ahogeBoingUntilSec - nowSec);
+    const boingEnv = Math.min(1, boingRemaining / 2.2);
+    const isPouting = reactionActive && this.reactionKind === 'cute_pout';
+    for (let i = 0; i < char.ahogeBones.length; i++) {
+      const ab = char.ahogeBones[i];
+      const seg = i + 1;
+      const wag =
+        boingEnv > 0
+          ? Math.sin(nowSec * 22 - seg * 0.55) * 0.16 * boingEnv
+          : Math.sin(this.beatPhase - seg * 0.35) * 0.045 * (0.5 + musicAmp);
+      const droop = (isPouting ? 0.09 : 0) + this.sleepBlend * 0.08;
+      this.tmpEuler.set(droop + Math.cos(nowSec * 3.1 - seg * 0.4) * 0.025, 0, wag);
+      this.tmpQuat.setFromEuler(this.tmpEuler);
+      ab.bone.quaternion.copy(ab.restQuat).multiply(this.tmpQuat);
+    }
+
+    // 7. Rich Expressive Facial Morphs + Real-Time Speaking Lip-Sync & Lyrical Humming!
     const influences = char.mesh.morphTargetInfluences;
     const outInfluences = char.outlineMesh.morphTargetInfluences;
     if (influences) {
       if (nowSec >= this.nextBlinkAt) {
         this.blinkStartAt = nowSec;
-        this.nextBlinkAt = nowSec + 3.0 + Math.random() * 3.4;
+        this.nextBlinkAt = nowSec + 2.8 + Math.random() * 3.2;
       }
       const blinkElapsed = nowSec - this.blinkStartAt;
       let naturalBlink = 0;
@@ -606,32 +917,70 @@ export class CompanionController {
       const isHappyClosedSmile =
         this.isRubbingHead ||
         (reactionActive &&
-          (this.reactionKind === 'smile_turn' || this.reactionKind === 'cozy_snuggle'));
-      const isCuriousOpenGaze =
-        reactionActive && this.reactionKind === 'curious_peek';
+          (this.reactionKind === 'smile_turn' ||
+            this.reactionKind === 'cozy_snuggle' ||
+            this.reactionKind === 'cheek_caress'));
+      const isWink = reactionActive && this.reactionKind === 'wink_tehe';
+      const isPout = reactionActive && this.reactionKind === 'cute_pout';
+      const isAhogeSurprise = reactionActive && this.reactionKind === 'ahoge_boing';
+      const isCurious = reactionActive && this.reactionKind === 'curious_peek';
 
       const happyEyeW = isHappyClosedSmile
-        ? MathUtils.clamp(this.isRubbingHead ? 0.95 : turnSmooth * 1.05 + this.snuggleBlend * 0.85, 0, 1)
+        ? MathUtils.clamp(
+            this.isRubbingHead ? 0.95 : turnSmooth * 1.05 + this.snuggleBlend * 0.85,
+            0,
+            1,
+          )
         : 0;
+      const winkW = isWink ? MathUtils.clamp(turnSmooth * 1.05, 0, 1) : 0;
+      const poutEyeW = isPout ? MathUtils.clamp(turnSmooth * 0.85, 0, 0.85) : 0;
       const sleepEyeW = this.sleepBlend;
+      const suppressBlink = Math.max(happyEyeW, winkW, poutEyeW * 0.8);
       const finalBlinkW = MathUtils.clamp(
-        Math.max(naturalBlink * (1 - happyEyeW), sleepEyeW * (1 - happyEyeW)),
+        Math.max(naturalBlink * (1 - suppressBlink), sleepEyeW * (1 - suppressBlink)),
         0,
         1,
       );
+
       const gentleW =
-        !isHappyClosedSmile && !isCuriousOpenGaze && (isPlaying || this.activePosture === 'chat')
-          ? 0.22
+        !isHappyClosedSmile && !isWink && !isPout && (isPlaying || this.activePosture === 'chat')
+          ? 0.24
           : 0;
-      const surprisedW = isCuriousOpenGaze ? MathUtils.clamp(turnSmooth * 0.28, 0, 0.28) : 0;
-      const mouthSmileW = MathUtils.clamp(
-        (isHappyClosedSmile ? 0.48 : 0) +
-          (this.activePosture === 'chat' ? 0.32 : 0) +
-          (isCuriousOpenGaze ? 0.22 : 0) +
-          (isPlaying ? 0.10 : 0),
-        0,
-        0.55,
-      );
+      const surprisedW =
+        isCurious || isAhogeSurprise ? MathUtils.clamp(turnSmooth * 0.35, 0, 0.35) : 0;
+      const shyBrowW =
+        this.caressBlend > 0.1 || isPout || isAhogeSurprise || this.isRubbingHead
+          ? MathUtils.clamp(this.caressBlend + (isPout ? 0.8 : 0) + (isAhogeSurprise ? 0.75 : 0), 0, 1)
+          : 0;
+
+      // Real-time lip-sync when speaking + gentle humming during lyrical vocals!
+      const isTalking = nowSec < this.talkUntilSec;
+      const isHummingLyrical =
+        !isTalking &&
+        !wantSleep &&
+        isPlaying &&
+        currentTrack?.vocalType === 'lyrical';
+      let talkW = 0;
+      if (isTalking) {
+        talkW =
+          Math.max(0, Math.sin(nowSec * 16.5) * 0.55 + Math.sin(nowSec * 9.7) * 0.45) *
+          0.34;
+      } else if (isHummingLyrical) {
+        talkW = Math.max(0, Math.sin(nowSec * 5.2) * 0.5 + 0.3) * 0.14;
+      }
+
+      const poutMouthW = isPout ? MathUtils.clamp(turnSmooth * 0.85, 0, 0.85) : 0;
+      const teheW = isWink ? MathUtils.clamp(turnSmooth * 0.75, 0, 0.75) : 0;
+      const mouthSmileW = isPout
+        ? 0
+        : MathUtils.clamp(
+            (isHappyClosedSmile ? 0.48 : 0) +
+              (this.activePosture === 'chat' ? 0.32 : 0) +
+              (isCurious ? 0.22 : 0) +
+              (isPlaying ? 0.10 : 0),
+            0,
+            0.55,
+          ) * (1 - talkW);
 
       const setWeight = (idx: number, val: number) => {
         influences[idx] = val;
@@ -640,28 +989,40 @@ export class CompanionController {
 
       for (const idx of char.morphs.blink) setWeight(idx, finalBlinkW);
       for (const idx of char.morphs.happyEye) setWeight(idx, happyEyeW);
+      for (const idx of char.morphs.winkEye) setWeight(idx, winkW);
       for (const idx of char.morphs.gentleEye) setWeight(idx, gentleW);
+      for (const idx of char.morphs.poutEye) setWeight(idx, poutEyeW);
       for (const idx of char.morphs.surprisedEye) setWeight(idx, surprisedW);
       for (const idx of char.morphs.smileMouth) setWeight(idx, mouthSmileW);
+      for (const idx of char.morphs.poutMouth) setWeight(idx, poutMouthW);
+      for (const idx of char.morphs.teheMouth) setWeight(idx, teheW);
+      for (const idx of char.morphs.talkMouth) setWeight(idx, talkW);
+      for (const idx of char.morphs.shyBrow) setWeight(idx, shyBrowW);
 
       if (char.morphs.happyEye.length === 0 && char.morphs.blink.length > 0 && happyEyeW > 0.2) {
         setWeight(char.morphs.blink[0], Math.max(finalBlinkW, happyEyeW * 0.88));
       }
     }
 
-    // 8. Sync Life-Size Head & Shoulder Raycast Spheres
+    // 8. Sync Hit Spheres (`head`, `shoulder`, and `ahoge`!)
     this.rootGroup.updateMatrixWorld(true);
     const headBone = bones.get('頭') ?? bones.get('首');
     if (headBone) {
       headBone.getWorldPosition(this.tmpVec);
-      this.tmpVec.y += 1.25 * MODEL_WORLD_SCALE;
+      this.tmpVec.y += 1.15 * effectiveWorldScale;
       this.headHitMesh.position.copy(this.tmpVec);
     } else {
       this.headHitMesh.position.set(
         this.smoothedRootPos.x,
-        this.smoothedRootPos.y + char.metrics.headY * MODEL_WORLD_SCALE,
+        this.smoothedRootPos.y + char.metrics.headY * effectiveWorldScale,
         this.smoothedRootPos.z,
       );
+    }
+
+    if (char.ahogeBones.length > 0) {
+      const midAhoge = char.ahogeBones[Math.min(3, char.ahogeBones.length - 1)].bone;
+      midAhoge.getWorldPosition(this.tmpVec);
+      this.ahogeHitMesh.position.copy(this.tmpVec);
     }
 
     const chestBone = bones.get('上半身2') ?? bones.get('上半身');
@@ -671,7 +1032,7 @@ export class CompanionController {
     } else {
       this.shoulderHitMesh.position.set(
         this.headHitMesh.position.x,
-        this.headHitMesh.position.y - 4.2,
+        this.headHitMesh.position.y - 4.2 * clampedScale,
         this.headHitMesh.position.z,
       );
     }
@@ -684,6 +1045,7 @@ export class CompanionController {
       this.character.dispose();
       this.character = null;
     }
+    this.ahogeHitMesh.geometry.dispose();
     this.headHitMesh.geometry.dispose();
     this.shoulderHitMesh.geometry.dispose();
     (this.headHitMesh.material as MeshBasicMaterial).dispose();

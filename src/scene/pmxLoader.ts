@@ -35,9 +35,15 @@ export interface DynamicHairBone {
 export interface CharacterMorphChannels {
   blink: number[];
   happyEye: number[];
+  winkEye: number[];
   gentleEye: number[];
+  poutEye: number[];
   surprisedEye: number[];
   smileMouth: number[];
+  poutMouth: number[];
+  teheMouth: number[];
+  talkMouth: number[];
+  shyBrow: number[];
 }
 
 export interface SharedAnime2DUniforms {
@@ -57,6 +63,8 @@ export interface LoadedPmxCharacter {
   bonesByName: Map<string, Bone>;
   morphs: CharacterMorphChannels;
   hairBones: DynamicHairBone[];
+  ahogeBones: DynamicHairBone[];
+  hatBone: Bone | null;
   metrics: {
     headY: number;
     neckY: number;
@@ -103,9 +111,15 @@ const WANTED_MORPH_PATTERNS: Array<{
   { bucket: 'blink', regex: /^(まばたき|瞬き|blink)$/i },
   { bucket: 'happyEye', regex: /^(笑い|笑い1|笑い2|にっこり|smile)$/i },
   { bucket: 'happyEye', regex: /^(にこり)$/i, panel: 2 },
+  { bucket: 'winkEye', regex: /^(ウィンク２|ウィンク)$/i },
   { bucket: 'gentleEye', regex: /^(なごみ|なごみ1)$/i },
+  { bucket: 'poutEye', regex: /^(じと目|ジト目)$/i },
   { bucket: 'surprisedEye', regex: /^(びっくり|びっくり1)$/i },
   { bucket: 'smileMouth', regex: /^(口角上げ|にやり|にやり２|ω)$/i },
+  { bucket: 'poutMouth', regex: /^(口角下げ|ん)$/i },
+  { bucket: 'teheMouth', regex: /^(てへぺろ|ぺろっ)$/i },
+  { bucket: 'talkMouth', regex: /^(あ|あ２)$/i },
+  { bucket: 'shyBrow', regex: /^(恥ずかしい|困る)$/i },
 ];
 
 /**
@@ -282,11 +296,14 @@ ${hasMatcap ? 'uniform sampler2D uAnimeMatcap;' : ''}`,
 if ( !gl_FrontFacing ) N = -N;
 
 vec3 base2d = diffuseColor.rgb;
+// Harmonize vivid anime saturation with the room's smoky midnight ZZZ palette
+float baseLuma = dot( base2d, vec3( 0.299, 0.587, 0.114 ) );
+base2d = mix( vec3( baseLuma ), base2d, 0.86 );
 vec3 animeCol = base2d;
 
 if ( uMatKind < 0.5 ) {
   // 2D Anime Dark-Room Hair / Hat / Outfit:
-  // Razor-sharp 2-tone flat cel split between moody midnight-room shadow (~42%) and CRT-lit plane (~58%)
+  // Razor-sharp 2-tone flat cel split between moody midnight-room shadow and CRT-lit plane
   vec3 keyDir = normalize( vec3( 0.28, 0.62, 0.42 ) );
   float ndl = dot( N, keyDir );
   float celStep = smoothstep( -0.05, 0.01, ndl );
@@ -301,36 +318,37 @@ if ( uMatKind < 0.5 ) {
         ? `{
     vec2 mUv = vec2( N.x * 0.5 + 0.5, 0.5 - N.y * 0.5 );
     vec3 mc = texture2D( uAnimeMatcap, mUv ).rgb;
-    animeCol = min( vec3( 0.95 ), animeCol + mc * 0.09 );
+    animeCol = animeCol + mc * 0.045;
   }`
         : `{
     vec2 mUv = vec2( N.x * 0.5 + 0.5, 0.5 - N.y * 0.5 );
     vec3 mc = texture2D( uAnimeMatcap, mUv ).rgb;
-    animeCol = mix( animeCol, animeCol * mc, 0.40 );
+    animeCol = mix( animeCol, animeCol * mc, 0.35 );
   }`
       : ''
   }
 
   // Razor-crisp 2D CRT Phosphor Rim Band along hair, hat & shoulder silhouette facing the TV
-  float tvRim = smoothstep( 0.65, 0.71, 1.0 - abs( N.z ) ) * smoothstep( -0.20, 0.35, N.y - N.z * 0.45 );
+  float tvRim = smoothstep( 0.66, 0.72, 1.0 - abs( N.z ) ) * smoothstep( -0.20, 0.35, N.y - N.z * 0.45 );
   animeCol += uRimColor * ( tvRim * uRimStrength * ( 0.45 + 0.55 * base2d.b ) );
 } else if ( uMatKind < 1.5 ) {
   // 2D Anime Night-Room Face & Skin:
-  // 100% flat 2D cel art (zero 3D nose/eye-socket polygon shadows!), graded to cozy dark-room key
-  vec3 skinDark = base2d * ( uFaceTint * vec3( 0.92, 0.90, 0.95 ) );
+  // 100% flat 2D cel art (zero 3D nose/eye-socket polygon shadows!), matched to dark-room gamma
+  vec3 skinDark = base2d * ( uFaceTint * vec3( 0.90, 0.89, 0.94 ) );
   vec3 skinLit = base2d * uFaceTint;
   float flatFace = smoothstep( -0.55, 0.15, N.y );
   animeCol = mix( skinDark, skinLit, flatFace );
 
   // Delicate 2px CRT glow rim along cheek/jaw profile edge when turning back
-  float cheekRim = smoothstep( 0.72, 0.78, 1.0 - abs( N.z ) ) * smoothstep( -0.15, 0.35, -N.z );
-  animeCol += uRimColor * ( cheekRim * uRimStrength * 0.38 );
+  float cheekRim = smoothstep( 0.73, 0.79, 1.0 - abs( N.z ) ) * smoothstep( -0.15, 0.35, -N.z );
+  animeCol += uRimColor * ( cheekRim * uRimStrength * 0.32 );
 } else {
-  // Eyes, irises & star highlights keep a soft anime night-sparkle clarity
-  animeCol = base2d * mix( uFaceTint, vec3( 0.92, 0.94, 0.98 ), 0.45 );
+  // Eyes, irises & star highlights keep a soft anime night-sparkle clarity without over-glowing
+  animeCol = base2d * mix( uFaceTint, vec3( 0.55, 0.58, 0.64 ), 0.38 );
 }
 
-vec3 outgoingLight = animeCol;`,
+// Subtle smoky room floor lift so deep darks match the ZZZ background (#142228)
+vec3 outgoingLight = animeCol + vec3( 0.006, 0.011, 0.014 );`,
       );
   };
 }
@@ -502,9 +520,15 @@ export async function loadPmxCharacter(
   const morphChannels: CharacterMorphChannels = {
     blink: [],
     happyEye: [],
+    winkEye: [],
     gentleEye: [],
+    poutEye: [],
     surprisedEye: [],
     smileMouth: [],
+    poutMouth: [],
+    teheMouth: [],
+    talkMouth: [],
+    shyBrow: [],
   };
   const morphPositions: Float32BufferAttribute[] = [];
 
@@ -683,12 +707,12 @@ export async function loadPmxCharacter(
   };
 
   const animeUniforms: SharedAnime2DUniforms = {
-    uNightShadow: { value: new Vector3(0.46, 0.54, 0.68) },
-    uNightLit: { value: new Vector3(0.72, 0.78, 0.87) },
-    uFaceTint: { value: new Vector3(0.76, 0.79, 0.86) },
-    uRimColor: { value: new Vector3(0.42, 0.76, 0.98) },
-    uRimStrength: { value: 0.32 },
-    uOutlineDim: { value: 0.72 },
+    uNightShadow: { value: new Vector3(0.11, 0.15, 0.20) },
+    uNightLit: { value: new Vector3(0.24, 0.29, 0.35) },
+    uFaceTint: { value: new Vector3(0.27, 0.30, 0.36) },
+    uRimColor: { value: new Vector3(0.35, 0.65, 0.90) },
+    uRimStrength: { value: 0.16 },
+    uOutlineDim: { value: 0.32 },
   };
 
   const celMaterials: MeshBasicMaterial[] = [];
@@ -860,17 +884,38 @@ export async function loadPmxCharacter(
   };
 
   const hairBones: DynamicHairBone[] = [];
+  const ahogeBones: DynamicHairBone[] = [];
   for (const bi of dynamicBoneIndices) {
     const check = isDescendantOfHeadOrNeck(bi);
     if (!check.ok || check.depth > 4) continue;
     const bone = bones[bi];
-    hairBones.push({
+    const entry: DynamicHairBone = {
       bone,
       restQuat: bone.quaternion.clone(),
       chainDepth: check.depth,
       phase: (bi * 1.6180339) % (Math.PI * 2),
-    });
+    };
+    // Ahoge / 呆毛 (Furina uses "DM_*" chain sitting above the crown)
+    if (/^DM_|呆毛|アホ毛|ahoge/i.test(bone.name)) {
+      ahogeBones.push(entry);
+    } else {
+      hairBones.push(entry);
+    }
   }
+  // Ahoge chains are often kinematic (no rigid body) — collect them by name too
+  for (let bi = 0; bi < bCount; bi++) {
+    const bone = bones[bi];
+    if (/^DM_|呆毛|アホ毛|ahoge/i.test(bone.name) && !ahogeBones.some((a) => a.bone === bone)) {
+      ahogeBones.push({
+        bone,
+        restQuat: bone.quaternion.clone(),
+        chainDepth: 1 + (ahogeBones.length % 4),
+        phase: (bi * 1.6180339) % (Math.PI * 2),
+      });
+    }
+  }
+
+  const hatBone = bonesByName.get('帽') ?? null;
 
   const headPosY = headIdx >= 0 ? data.bones[headIdx].position[1] : bboxMaxY * 0.82;
   const neckPosY = neckIdx >= 0 ? data.bones[neckIdx].position[1] : headPosY - 1.0;
@@ -884,6 +929,8 @@ export async function loadPmxCharacter(
     bonesByName,
     morphs: morphChannels,
     hairBones,
+    ahogeBones,
+    hatBone,
     metrics: {
       headY: headPosY,
       neckY: neckPosY,

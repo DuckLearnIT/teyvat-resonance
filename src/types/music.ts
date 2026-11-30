@@ -219,6 +219,11 @@ export interface AppSettings {
   companionId?: CompanionId;
   companionSeat?: CompanionSeat;
   companionPosture?: CompanionPosture;
+  companionOffsetX?: number;
+  companionOffsetY?: number;
+  companionScale?: number;
+  companionBrightness?: number;
+  companionHatOff?: boolean;
 }
 
 export type TvChannel = 'mood' | 'player' | 'library' | 'dna' | 'companion';

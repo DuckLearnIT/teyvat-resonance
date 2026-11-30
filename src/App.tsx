@@ -131,6 +131,31 @@ export function App() {
     st.generateAndPlayMood();
   }, [handlePower]);
 
+  const handleCompanionAction = useCallback(
+    (kind: "pat" | "caress" | "ahoge" | "pout") => {
+      engine.current?.triggerCompanionAction(kind);
+    },
+    [],
+  );
+
+  const handlePlaySignatureSong = useCallback(() => {
+    const st = useAppStore.getState();
+    if (!st.tvPower) handlePower();
+    if (!st.tvBooted) {
+      engine.current?.pressPlay();
+      st.bootTvToMood();
+    }
+    const vaguelette = st.tracks.find(
+      (t) => Boolean(t.youtubeId) && t.title.toLowerCase().includes("vaguelette"),
+    );
+    if (vaguelette) {
+      engine.current?.flicker();
+      st.insertTapeAndPlayTrack(vaguelette);
+    } else {
+      st.generateAndPlayMood();
+    }
+  }, [handlePower]);
+
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       const target = ev.target as HTMLElement | null;
@@ -183,6 +208,8 @@ export function App() {
         st.setTvChannel("dna");
       } else if (ev.key === "5") {
         st.setTvChannel("companion");
+      } else if (ev.key === "Escape" && st.companionConfigOpen) {
+        st.setCompanionConfigOpen(false);
       }
     };
 
@@ -217,6 +244,8 @@ export function App() {
         onSettings={handleGear}
         onNotice={handleMoodButton}
         onResync={handleResyncMix}
+        onCompanionAction={handleCompanionAction}
+        onPlaySignatureSong={handlePlaySignatureSong}
       />
 
       <input

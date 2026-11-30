@@ -20,7 +20,7 @@ import type { ScoredTrack, Track, TvChannel, VocalFilter } from "../types/music"
 import { formatDuration, GAME_META, VOCAL_TYPE_META } from "../utils/format";
 import { playHoverTick, playTapeGrab } from "../utils/vhsSfx";
 import { buildRoom, type Room, type VcrActionId, VCR_STATUS_RECT } from "./build";
-import { CompanionController } from "./companionController";
+import { CompanionController, type HitZone } from "./companionController";
 import { SCREEN_SHAPE } from "./crtMaterial";
 import { CRT_MV_RECT, CrtScreenController, type CrtHitRegion } from "./crtRenderer";
 import { DEPTH, FOCAL, P, REF_ASPECT, REF_FOV, REF_H, REF_W } from "./frame";
@@ -198,17 +198,22 @@ export class RoomEngine {
   public renderCount = 0;
 
   // Tactile 3D hover & press tracking
+  private visibleBottomPy = 1200;
   private hoveredTapeIndex: number | null = null;
   private hoveredVcrAction: VcrActionId | null = null;
   private pressedVcrAction: VcrActionId | null = null;
   private hoveredKnobIndex: number | null = null;
   private hoveredFader = false;
-  private hoveredCompanionZone: "head" | "shoulder" | null = null;
+  private hoveredCompanionZone: HitZone | null = null;
   private companionPointerDown: {
-    zone: "head" | "shoulder";
+    zone: HitZone;
+    mode: "interact" | "reposition";
     startX: number;
     startY: number;
     lastX: number;
+    lastY: number;
+    startOffsetX: number;
+    startOffsetY: number;
     downMs: number;
     dragged: boolean;
   } | null = null;
@@ -247,6 +252,7 @@ export class RoomEngine {
         onExportJson: options.onExportJson,
         onImportJson: options.onImportJson,
         onTriggerHeadPat: () => this.triggerCompanionPat(),
+        onTriggerCompanionAction: (kind) => this.triggerCompanionAction(kind),
       },
     );
 
@@ -480,6 +486,7 @@ export class RoomEngine {
     const tanV = REF_H / 2 / FOCAL;
     const tanH = REF_W / 2 / FOCAL;
     const half = aspect >= REF_ASPECT ? tanH / aspect : Math.max(tanV, 700 / FOCAL / aspect);
+    this.visibleBottomPy = REF_H / 2 + half * FOCAL;
     this.camera.fov = MathUtils.radToDeg(2 * Math.atan(half));
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
@@ -886,21 +893,51 @@ export class RoomEngine {
       const cp = this.companionPointerDown;
       const dx = e.clientX - cp.lastX;
       cp.lastX = e.clientX;
-      if (Math.hypot(e.clientX - cp.startX, e.clientY - cp.startY) > 7) {
+      cp.lastY = e.clientY;
+      if (Math.hypot(e.clientX - cp.startX, e.clientY - cp.startY) > 6) {
         cp.dragged = true;
-        this.renderer.domElement.style.cursor = "grabbing";
-        this.companionController.updateHeadRub(dx);
+        this.renderer.domElement.style.cursor = cp.mode === "reposition" ? "move" : "grabbing";
         const spec = this.companionController.currentSpec;
-        if (spec) {
-          this.options.onHoverHint?.({
-            kind: "companion",
-            title: `♥ Đang xoa đầu ${spec.name}~`,
-            subtitle: "Di nhẹ chuột trái/phải • Nhả chuột để xem phản ứng",
-            badge: "TƯƠNG TÁC THÂN MẬT",
-            accent: spec.accentHex,
-            clientX: e.clientX,
-            clientY: e.clientY,
+        if (cp.mode === "reposition") {
+          const rect = this.renderer.domElement.getBoundingClientRect();
+          const pxPerClient = rect.width > 0 ? REF_W / rect.width : 1;
+          const nextOx = Math.round(
+            clamp(cp.startOffsetX + (e.clientX - cp.startX) * pxPerClient, -600, 600),
+          );
+          const nextOy = Math.round(
+            clamp(cp.startOffsetY - (e.clientY - cp.startY) * pxPerClient, -260, 260),
+          );
+          useAppStore.getState().updateCompanionTuning({
+            companionOffsetX: nextOx,
+            companionOffsetY: nextOy,
           });
+          if (spec) {
+            this.options.onHoverHint?.({
+              kind: "companion",
+              title: `✥ Đang chỉnh vị trí ngồi của ${spec.shortName}`,
+              subtitle: `Ngang: ${nextOx >= 0 ? `+${nextOx}` : nextOx} • Độ cao: ${nextOy >= 0 ? `+${nextOy}` : nextOy}`,
+              badge: "ALT + KÉO CHUỘT",
+              accent: spec.accentHex,
+              clientX: e.clientX,
+              clientY: e.clientY,
+            });
+          }
+        } else {
+          this.companionController.updateHeadRub(dx);
+          if (spec) {
+            this.options.onHoverHint?.({
+              kind: "companion",
+              title:
+                spec.id === "furina"
+                  ? "♥ Đang xoa đầu cưng chiều vợ yêu Furina~"
+                  : `♥ Đang xoa đầu ${spec.name}~`,
+              subtitle: "Di nhẹ chuột trái/phải • Nhả chuột để xem biểu cảm",
+              badge: "TƯƠNG TÁC THÂN MẬT",
+              accent: spec.accentHex,
+              clientX: e.clientX,
+              clientY: e.clientY,
+            });
+          }
         }
       }
       return;
@@ -950,17 +987,39 @@ export class RoomEngine {
       }
     }
 
+    if (e.target !== this.renderer.domElement) {
+      this.clearSceneHover();
+      return;
+    }
+
     this.performHoverRaycast(e.clientX, e.clientY);
   };
 
   public triggerCompanionPat() {
+    this.triggerCompanionAction("pat");
+  }
+
+  public triggerCompanionAction(kind: "pat" | "caress" | "ahoge" | "pout") {
     const nowSec = performance.now() / 1000;
-    const line = this.companionController.triggerHeadPat(nowSec);
+    let line: string | null = null;
+    let pitch = 1.35;
+    if (kind === "caress") {
+      line = this.companionController.triggerCheekCaress(nowSec);
+      pitch = 1.42;
+    } else if (kind === "ahoge") {
+      line = this.companionController.triggerAhogeBoing(nowSec);
+      pitch = 1.55;
+    } else if (kind === "pout") {
+      line = this.companionController.triggerCutePout(nowSec);
+      pitch = 0.96;
+    } else {
+      line = this.companionController.triggerHeadPat(nowSec);
+    }
     if (!line) return;
     const st = useAppStore.getState();
-    playHoverTick(st.sfxEnabled, 1.35);
+    playHoverTick(st.sfxEnabled, pitch);
     st.showOsd(`♥ ${line}`);
-    this.wakeLoop(3800);
+    this.wakeLoop(4200);
   }
 
   private performHoverRaycast(clientX: number, clientY: number) {
@@ -978,7 +1037,7 @@ export class RoomEngine {
     let nextVcrHover: VcrActionId | null = null;
     let nextKnobHover: number | null = null;
     let nextFaderHover = false;
-    let nextCompanionZone: "head" | "shoulder" | null = null;
+    let nextCompanionZone: HitZone | null = null;
     let nextCrtHover: string | null = null;
     let hint: HoverHint | null = null;
     let cursor = "default";
@@ -1098,22 +1157,33 @@ export class RoomEngine {
       (nextVcrHover === null || nextVcrHover === "slot")
     ) {
       const hitZone =
-        (compHits[0].object.userData.zone as "head" | "shoulder" | undefined) ?? "head";
+        (compHits[0].object.userData.zone as HitZone | undefined) ?? "head";
       nextVcrHover = null;
       nextCompanionZone = hitZone;
       cursor = hitZone === "head" ? "grab" : "pointer";
       const posture = useAppStore.getState().settings.companionPosture ?? "tv";
+      const isFurina = compSpec.id === "furina";
       hint = {
         kind: "companion",
         title:
-          hitZone === "head"
-            ? `${compSpec.name} • Giữ chuột xoa đầu / Bấm gọi`
-            : `${compSpec.name} • Chạm vai / Đổi tư thế`,
+          hitZone === "ahoge"
+            ? isFurina
+              ? "★ Chỏm tóc xoăn của Furina • Bấm chọc nhẹ xem phản ứng!"
+              : `★ Chỏm tóc của ${compSpec.shortName} • Bấm chọc nhẹ`
+            : hitZone === "head"
+              ? isFurina
+                ? "♥ Vợ yêu Furina • Giữ kéo xoa đầu / Bấm tương tác"
+                : `${compSpec.name} • Giữ chuột xoa đầu / Bấm gọi`
+              : isFurina
+                ? "♥ Bờ vai Furina • Chạm dựa sát ngực / Đổi tư thế"
+                : `${compSpec.name} • Chạm vai / Đổi tư thế`,
         subtitle:
-          posture === "chat"
-            ? "Nhấp đúp để quay lại xem TV • Giữ kéo trên đầu để xoa đầu"
-            : "Giữ chuột kéo nhẹ để xoa đầu • Nhấp đúp để quay mặt trò chuyện",
-        badge: "BẠN ĐỒNG HÀNH POV",
+          hitZone === "ahoge"
+            ? "Chọc chỏm tóc vểnh • Alt + Kéo để chỉnh vị trí ngồi"
+            : posture === "chat"
+              ? "Nhấp đúp quay xem TV • Giữ kéo xoa đầu & nựng má • Alt+Kéo đổi chỗ"
+              : "Giữ chuột kéo xoa đầu • Nhấp đúp quay mặt ngắm • Alt+Kéo đổi chỗ",
+        badge: isFurina ? "VỢ YÊU ĐỒNG HÀNH POV" : "BẠN ĐỒNG HÀNH POV",
         accent: compSpec.accentHex,
         clientX,
         clientY,
@@ -1142,22 +1212,43 @@ export class RoomEngine {
   }
 
   private onCanvasPointerDown = (e: PointerEvent) => {
-    if (e.button !== 0 || !this.room || !this.setNdcFromEvent(e.clientX, e.clientY)) return;
+    if (
+      (e.button !== 0 && e.button !== 1) ||
+      !this.room ||
+      !this.setNdcFromEvent(e.clientX, e.clientY)
+    ) {
+      return;
+    }
     this.wakeLoop(1800);
+
+    if (e.target !== this.renderer.domElement) {
+      this.clearSceneHover();
+      return;
+    }
 
     this.performHoverRaycast(e.clientX, e.clientY);
     if (this.hoveredCompanionZone !== null) {
+      if (e.button === 1) e.preventDefault();
+      const st = useAppStore.getState();
+      const reposition = e.altKey || e.button === 1;
       this.companionPointerDown = {
         zone: this.hoveredCompanionZone,
+        mode: reposition ? "reposition" : "interact",
         startX: e.clientX,
         startY: e.clientY,
         lastX: e.clientX,
+        lastY: e.clientY,
+        startOffsetX: st.settings.companionOffsetX ?? 0,
+        startOffsetY: st.settings.companionOffsetY ?? 0,
         downMs: performance.now(),
         dragged: false,
       };
-      this.companionController.beginHeadRub();
+      if (!reposition) {
+        this.companionController.beginHeadRub();
+      }
       return;
     }
+    if (e.button !== 0) return;
 
     this.raycaster.setFromCamera(this.ndc, this.camera);
     const hits = this.raycaster.intersectObjects(this.room.interactiveMeshes, false);
@@ -1253,8 +1344,22 @@ export class RoomEngine {
       this.companionPointerDown = null;
       const nowMs = performance.now();
       const nowSec = nowMs / 1000;
-      const rubLine = this.companionController.endHeadRub(nowSec);
       const st = useAppStore.getState();
+
+      if (cp.mode === "reposition") {
+        if (cp.dragged) {
+          st.showOsd("✓ ĐÃ LƯU VỊ TRÍ NGỒI POV");
+        }
+        if (e.target !== this.renderer.domElement) {
+      this.clearSceneHover();
+      return;
+    }
+
+    this.performHoverRaycast(e.clientX, e.clientY);
+        return;
+      }
+
+      const rubLine = this.companionController.endHeadRub(nowSec);
 
       if (cp.dragged) {
         if (rubLine) {
@@ -1273,12 +1378,17 @@ export class RoomEngine {
         this.lastCompanionClickMs = nowMs;
         const tapLine = this.companionController.triggerSmartTap(cp.zone, nowSec);
         if (tapLine) {
-          playHoverTick(st.sfxEnabled, 1.28);
+          playHoverTick(st.sfxEnabled, cp.zone === "ahoge" ? 1.52 : 1.28);
           st.showOsd(`♥ ${tapLine}`);
         }
-        this.wakeLoop(3600);
+        this.wakeLoop(3800);
       }
-      this.performHoverRaycast(e.clientX, e.clientY);
+      if (e.target !== this.renderer.domElement) {
+      this.clearSceneHover();
+      return;
+    }
+
+    this.performHoverRaycast(e.clientX, e.clientY);
       return;
     }
 
@@ -1307,7 +1417,12 @@ export class RoomEngine {
       } else {
         this.launchTapeInsertion(drag.slotIndex, drag.resolved);
       }
-      this.performHoverRaycast(e.clientX, e.clientY);
+      if (e.target !== this.renderer.domElement) {
+      this.clearSceneHover();
+      return;
+    }
+
+    this.performHoverRaycast(e.clientX, e.clientY);
     }
   };
 
@@ -1315,6 +1430,21 @@ export class RoomEngine {
     if (!this.room || !this.setNdcFromEvent(e.clientX, e.clientY)) return;
     this.wakeLoop(1400);
     this.raycaster.setFromCamera(this.ndc, this.camera);
+
+    // Alt + Wheel over companion: live scale adjustment!
+    if (e.altKey && this.companionController.headHitMesh.visible) {
+      const compHits = this.raycaster.intersectObjects(this.companionController.hitMeshes, false);
+      if (compHits.length > 0) {
+        e.preventDefault();
+        const st = useAppStore.getState();
+        const curScale = st.settings.companionScale ?? 1;
+        const nextScale = Math.round(clamp(curScale + (e.deltaY < 0 ? 0.04 : -0.04), 0.65, 1.65) * 100) / 100;
+        st.updateCompanionTuning({ companionScale: nextScale });
+        st.showOsd(`KÍCH THƯỚC POV: ${Math.round(nextScale * 100)}%`);
+        return;
+      }
+    }
+
     const hits = this.raycaster.intersectObjects(this.room.interactiveMeshes, false);
     const top = hits.find((h) => h.object.visible);
     if (!top) return;
@@ -1337,7 +1467,12 @@ export class RoomEngine {
         (((st.shelfPage + (e.deltaY > 0 ? 1 : -1)) % totalPages) + totalPages) % totalPages;
       st.setShelfPage(nextPage);
       st.showOsd(`KỆ BĂNG VHS • TRANG ${nextPage + 1}/${totalPages}`);
-      this.performHoverRaycast(e.clientX, e.clientY);
+      if (e.target !== this.renderer.domElement) {
+      this.clearSceneHover();
+      return;
+    }
+
+    this.performHoverRaycast(e.clientX, e.clientY);
       return;
     }
 
@@ -1356,6 +1491,29 @@ export class RoomEngine {
       else st.cycleVocalFilter();
     }
   };
+
+  private clearSceneHover() {
+    if (
+      this.hoveredTapeIndex !== null ||
+      this.hoveredVcrAction !== null ||
+      this.hoveredKnobIndex !== null ||
+      this.hoveredFader ||
+      this.hoveredCompanionZone !== null ||
+      this.crtController.hoveredHitId !== null
+    ) {
+      this.hoveredTapeIndex = null;
+      this.hoveredVcrAction = null;
+      this.hoveredKnobIndex = null;
+      this.hoveredFader = false;
+      this.hoveredCompanionZone = null;
+      this.lastHoverSoundKey = "";
+      if (this.crtController.hoveredHitId !== null) {
+        this.crtController.hoveredHitId = null;
+        this.crtDirty = true;
+      }
+      this.options.onHoverHint?.(null);
+    }
+  }
 
   private onPointerLeave = () => {
     this.pointer.tx = 0;
@@ -2091,12 +2249,19 @@ export class RoomEngine {
       nowSec: t,
       dt,
       tvOn: this.isOn,
+      tvBooted: st.tvBooted,
       isPlaying: st.isPlaying,
       currentTrack: st.currentTrack,
       moodAccentHex: moodAccent,
       cameraPos: this.camera.position,
+      visibleBottomPy: this.visibleBottomPy,
       holdingOrInsertingTape: Boolean(this.tapeDrag?.dragging) || this.tapeFlight !== null,
       hoveredZone: this.hoveredCompanionZone,
+      offsetX: st.settings.companionOffsetX ?? 0,
+      offsetY: st.settings.companionOffsetY ?? 0,
+      userScale: st.settings.companionScale ?? 1,
+      brightness: st.settings.companionBrightness ?? 1,
+      hatOff: Boolean(st.settings.companionHatOff),
     });
 
     this.renderer.render(this.scene, this.camera);

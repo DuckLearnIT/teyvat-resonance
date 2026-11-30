@@ -2,7 +2,15 @@ import { useEffect, useRef } from "react";
 import type { HoverHint } from "../scene/engine";
 import { useAppStore } from "../store/useAppStore";
 import { VOCAL_TYPE_META } from "../utils/format";
-import { GearGlyph, HudButton, MegaphoneGlyph, PowerGlyph, SyncGlyph } from "./HudButton";
+import { CompanionTuningPanel } from "./CompanionTuningPanel";
+import {
+  CompanionGlyph,
+  GearGlyph,
+  HudButton,
+  MegaphoneGlyph,
+  PowerGlyph,
+  SyncGlyph,
+} from "./HudButton";
 
 interface Props {
   on: boolean;
@@ -13,11 +21,13 @@ interface Props {
   onSettings: () => void;
   onNotice: () => void;
   onResync: () => void;
+  onCompanionAction: (kind: "pat" | "caress" | "ahoge" | "pout") => void;
+  onPlaySignatureSong: () => void;
 }
 
 /**
  * Screen-space game HUD overlay from Visual Recreation.zip, extended with
- * diegetic hover label for 3D VHS tapes/controls and native Vietnamese IME search input.
+ * diegetic hover label for 3D VHS tapes/controls, live POV companion tuning, and Vietnamese IME search.
  */
 export function Hud({
   on,
@@ -28,6 +38,8 @@ export function Hud({
   onSettings,
   onNotice,
   onResync,
+  onCompanionAction,
+  onPlaySignatureSong,
 }: Props) {
   const tvBooted = useAppStore((s) => s.tvBooted);
   const currentTrack = useAppStore((s) => s.currentTrack);
@@ -36,6 +48,8 @@ export function Hud({
   const libraryQuery = useAppStore((s) => s.libraryQuery);
   const setLibraryQuery = useAppStore((s) => s.setLibraryQuery);
   const setSearchInputOpen = useAppStore((s) => s.setSearchInputOpen);
+  const companionConfigOpen = useAppStore((s) => s.companionConfigOpen);
+  const setCompanionConfigOpen = useAppStore((s) => s.setCompanionConfigOpen);
   const toasts = useAppStore((s) => s.toasts);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -83,6 +97,20 @@ export function Hud({
       >
         <PowerGlyph />
       </HudButton>
+
+      <HudButton
+        label="Tùy chỉnh POV Nhân vật & Tương tác cùng Vợ yêu Furina"
+        pressed={companionConfigOpen}
+        onClick={() => setCompanionConfigOpen(!companionConfigOpen)}
+        style={{ left: u(76), bottom: u(180.5) }}
+      >
+        <CompanionGlyph />
+      </HudButton>
+
+      <CompanionTuningPanel
+        onTriggerAction={onCompanionAction}
+        onPlaySignatureSong={onPlaySignatureSong}
+      />
 
       <HudButton
         label="Thuật toán học gu AI Taste DNA & Chuyển động camera"

@@ -119,3 +119,11 @@ export function SyncGlyph() {
     </g>
   );
 }
+
+export function CompanionGlyph() {
+  return (
+    <g stroke="none" transform="scale(1.05)">
+      <path d="M 0 14.5 C -2 12.6 -15.5 2.5 -15.5 -6.2 C -15.5 -12.4 -10.6 -16.8 -4.8 -16.8 C -1.4 -16.8 0 -14.5 0 -14.5 C 0 -14.5 1.4 -16.8 4.8 -16.8 C 10.6 -16.8 15.5 -12.4 15.5 -6.2 C 15.5 2.5 2 12.6 0 14.5 Z" />
+    </g>
+  );
+}

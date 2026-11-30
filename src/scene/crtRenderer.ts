@@ -48,6 +48,7 @@ export interface CrtCallbacks {
   onExportJson: () => void;
   onImportJson: () => void;
   onTriggerHeadPat?: () => void;
+  onTriggerCompanionAction?: (kind: "pat" | "caress" | "ahoge" | "pout") => void;
 }
 
 type LibrarySubTab = "tracks" | "mixes" | "albums" | "saved";
@@ -1627,11 +1628,11 @@ export class CrtScreenController {
     const activeSeat: CompanionSeat = st.settings.companionSeat ?? "center";
     const activeSpec = activeId !== "none" ? COMPANION_MAP[activeId] : null;
 
-    // 1. Top Filter Pills (Left) + Seat Position Pills (Right)
+    // 1. Top Filter Pills (Left) + Seat Position Pills & POV Settings (Right)
     const filterPills: Array<["all" | "genshin" | "hsr", string, number, string]> = [
-      ["all", "Tất cả (18)", 88, "#d6a44a"],
-      ["genshin", "✦ Genshin (10)", 106, "#56B4F5"],
-      ["hsr", "❖ Star Rail (8)", 106, "#E8B858"],
+      ["all", "Tất cả (18)", 78, "#d6a44a"],
+      ["genshin", "✦ Genshin", 80, "#56B4F5"],
+      ["hsr", "❖ Star Rail", 84, "#E8B858"],
     ];
 
     let fx = 668;
@@ -1642,20 +1643,20 @@ export class CrtScreenController {
       this.strokeHotRR(c, fx, 256, fw, 25, 6, hot && !isCur, accent, 1.4);
       c.textAlign = "center";
       c.textBaseline = "middle";
-      c.font = `700 10px ${FONT_UI}`;
+      c.font = `700 9.8px ${FONT_UI}`;
       c.fillStyle = isCur ? "#0d1a22" : hot ? "#eef6fa" : "#b9ced8";
       c.fillText(lbl, fx + fw / 2, 269);
       this.addHit(`comp-gf-${fid}`, fx, 256, fw, 25, `Lọc nhân vật: ${lbl}`, () => {
         this.companionGameFilter = fid;
         this.onNeedRedraw();
       });
-      fx += fw + 5;
+      fx += fw + 4;
     }
 
     // Solo / Turn-off Companion pill
     const soloActive = activeId === "none";
     const soloHot = this.isHot("comp-none");
-    const soloW = 106;
+    const soloW = 84;
     fillRR(
       c,
       fx,
@@ -1666,20 +1667,20 @@ export class CrtScreenController {
       soloActive ? "#d9776c" : soloHot ? "#3a2b34" : "#1b2833",
     );
     this.strokeHotRR(c, fx, 256, soloW, 25, 6, soloHot && !soloActive, "#f29d94", 1.4);
-    c.font = `700 10px ${FONT_UI}`;
+    c.font = `700 9.5px ${FONT_UI}`;
     c.fillStyle = soloActive ? "#160d10" : soloHot ? "#ffe8e5" : "#b2c4ce";
-    c.fillText("✕ Ngồi một mình", fx + soloW / 2, 269);
+    c.fillText("✕ Một mình", fx + soloW / 2, 269);
     this.addHit("comp-none", fx, 256, soloW, 25, "Tắt nhân vật đồng hành (Ngồi một mình)", () =>
       st.setCompanionId("none"),
     );
 
-    // Seat Position Toggles (Right)
+    // Seat Position Toggles + Live POV Settings Button (Right)
     const seatPills: Array<[CompanionSeat, string, number]> = [
-      ["left", "Nép trái", 64],
-      ["center", "Giữa lòng", 72],
-      ["right", "Nép phải", 64],
+      ["left", "Nép trái", 58],
+      ["center", "Giữa lòng", 66],
+      ["right", "Nép phải", 58],
     ];
-    let sx = 1326 - (64 + 4 + 72 + 4 + 64);
+    let sx = 1040;
     for (const [seatId, lbl, sw] of seatPills) {
       const isCur = activeSeat === seatId;
       const hot = this.isHot(`comp-seat-${seatId}`);
@@ -1693,6 +1694,33 @@ export class CrtScreenController {
       );
       sx += sw + 4;
     }
+
+    const povOpen = st.companionConfigOpen;
+    const povHot = this.isHot("comp-pov-cfg");
+    const povW = 88;
+    const povX = 1326 - povW;
+    fillRR(
+      c,
+      povX,
+      256,
+      povW,
+      25,
+      6,
+      povOpen ? "#58b8f5" : povHot ? "#294d66" : "#183346",
+    );
+    this.strokeHotRR(c, povX, 256, povW, 25, 6, true, "#74c7ff", 1.4);
+    c.font = `800 9.5px ${FONT_UI}`;
+    c.fillStyle = povOpen ? "#081926" : "#dff3ff";
+    c.fillText("⚙ Chỉnh POV", povX + povW / 2, 269);
+    this.addHit(
+      "comp-pov-cfg",
+      povX,
+      256,
+      povW,
+      25,
+      "Mở bảng chỉnh Độ cao, Kích thước, Độ sáng 2D & tương tác nhân vật",
+      () => st.setCompanionConfigOpen(!st.companionConfigOpen),
+    );
 
     // 2. 18-Character Curated Portrait Grid (6 cols x 3 rows)
     const visibleList = COMPANION_ROSTER.filter(
@@ -1785,31 +1813,85 @@ export class CrtScreenController {
     fillRR(c, 668, 626, 658, 56, 8, "#122430");
     if (activeSpec) {
       const posture = st.settings.companionPosture ?? "tv";
+      const isFurina = activeSpec.id === "furina";
+      const hatOff = Boolean(st.settings.companionHatOff);
       const postureTag =
         posture === "chat"
-          ? "Đang quay mặt ngắm bạn"
+          ? "Đang ngắm bạn"
           : posture === "sleep"
-            ? "Đang tựa ngực ngủ êm"
-            : "Đang tựa lưng xem TV";
+            ? "Tựa ngực ngủ êm"
+            : "Tựa lưng xem TV";
 
-      circle(c, 683, 645, 4.5, activeSpec.accentHex);
+      circle(c, 682, 645, 4.5, activeSpec.accentHex);
       c.textAlign = "left";
-      c.font = `800 10.8px ${FONT_UI}`;
+      c.font = `800 10.5px ${FONT_UI}`;
       c.fillStyle = "#eef7fb";
       c.fillText(
-        this.clipText(c, `${activeSpec.shortName} • ${postureTag}`, 250),
-        694,
+        this.clipText(
+          c,
+          `${isFurina ? "♥ Vợ yêu Furina" : activeSpec.shortName} • ${postureTag}`,
+          216,
+        ),
+        692,
         645,
       );
-      c.font = `500 9.2px ${FONT_UI}`;
+      c.font = `500 9px ${FONT_UI}`;
       c.fillStyle = "#88a4b2";
       c.fillText(
-        "Giữ chuột kéo nhẹ để xoa đầu • Nhấp đúp quay mặt",
-        694,
+        isFurina
+          ? "Xoa đầu, nựng má, chọc chỏm tóc • Alt+Kéo dời chỗ"
+          : "Giữ kéo để xoa đầu • Alt+Kéo chỉnh vị trí ngồi",
+        692,
         664,
       );
 
-      // 4 Interactive Action Buttons: Xoa đầu | Quay mặt | Tựa ngủ | Nhạc gu
+      const playCompanionSong = () => {
+        if (isFurina) {
+          const vaguelette = st.tracks.find(
+            (t) => Boolean(t.youtubeId) && t.title.toLowerCase().includes("vaguelette"),
+          );
+          if (vaguelette) {
+            st.insertTapeAndPlayTrack(vaguelette);
+            return;
+          }
+        }
+        const favRegs = activeSpec.favoriteRegions ?? [];
+        const candidates = st.tracks.filter(
+          (t) =>
+            Boolean(t.youtubeId) &&
+            (t.game ?? "genshin") === activeSpec.game &&
+            (favRegs.length === 0 || favRegs.some((r) => t.region.includes(r))),
+        );
+        const fallback =
+          candidates.length >= 5
+            ? candidates
+            : st.tracks.filter(
+                (t) => Boolean(t.youtubeId) && (t.game ?? "genshin") === activeSpec.game,
+              );
+        if (fallback.length > 0) {
+          const scored = fallback
+            .map((t) =>
+              scoreTrack(
+                t,
+                {
+                  moodId: st.settings.activeMood,
+                  vocalFilter: st.settings.vocalFilter,
+                  energyOffset: st.settings.energyOffset,
+                  discoveryDial: st.settings.discoveryDial,
+                },
+                st.tasteProfile,
+              ),
+            )
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 25);
+          st.insertTapeAndPlayList(
+            scored,
+            0,
+            `Tuyển tập ${activeSpec.faction} cùng ${activeSpec.shortName}`,
+          );
+        }
+      };
+
       const actBtns: Array<{
         id: string;
         label: string;
@@ -1818,85 +1900,94 @@ export class CrtScreenController {
         gold?: boolean;
         tip: string;
         fn: () => void;
-      }> = [
-        {
-          id: "comp-act-pat",
-          label: "♥ Xoa đầu",
-          w: 82,
-          active: false,
-          tip: `Xoa đầu ${activeSpec.name}`,
-          fn: () => this.callbacks.onTriggerHeadPat?.(),
-        },
-        {
-          id: "comp-act-chat",
-          label: posture === "chat" ? "⇄ Xem TV" : "⇄ Quay mặt",
-          w: 90,
-          active: posture === "chat",
-          tip:
-            posture === "chat"
-              ? `Cho ${activeSpec.name} quay lại cùng xem TV`
-              : `Cho ${activeSpec.name} quay mặt lại ngắm & nghe nhạc cùng bạn`,
-          fn: () => st.setCompanionPosture(posture === "chat" ? "tv" : "chat"),
-        },
-        {
-          id: "comp-act-sleep",
-          label: posture === "sleep" ? "☀ Thức dậy" : "☾ Tựa ngủ",
-          w: 84,
-          active: posture === "sleep",
-          tip:
-            posture === "sleep"
-              ? `Đánh thức ${activeSpec.name} dậy nhẹ nhàng`
-              : `Cho ${activeSpec.name} nhắm mắt tựa vào lòng bạn ngủ êm`,
-          fn: () => st.setCompanionPosture(posture === "sleep" ? "tv" : "sleep"),
-        },
-        {
-          id: "comp-act-music",
-          label: "▶ Nhạc gu",
-          w: 94,
-          active: false,
-          gold: true,
-          tip: `Bật băng nhạc ${activeSpec.faction} hợp với ${activeSpec.name}`,
-          fn: () => {
-            const favRegs = activeSpec.favoriteRegions ?? [];
-            const candidates = st.tracks.filter(
-              (t) =>
-                Boolean(t.youtubeId) &&
-                (t.game ?? "genshin") === activeSpec.game &&
-                (favRegs.length === 0 || favRegs.some((r) => t.region.includes(r))),
-            );
-            const fallback =
-              candidates.length >= 5
-                ? candidates
-                : st.tracks.filter(
-                    (t) => Boolean(t.youtubeId) && (t.game ?? "genshin") === activeSpec.game,
-                  );
-            if (fallback.length > 0) {
-              const scored = fallback
-                .map((t) =>
-                  scoreTrack(
-                    t,
-                    {
-                      moodId: st.settings.activeMood,
-                      vocalFilter: st.settings.vocalFilter,
-                      energyOffset: st.settings.energyOffset,
-                      discoveryDial: st.settings.discoveryDial,
-                    },
-                    st.tasteProfile,
-                  ),
-                )
-                .sort((a, b) => b.score - a.score)
-                .slice(0, 25);
-              st.insertTapeAndPlayList(
-                scored,
-                0,
-                `Tuyển tập ${activeSpec.faction} cùng ${activeSpec.shortName}`,
-              );
-            }
-          },
-        },
-      ];
+      }> = isFurina
+        ? [
+            {
+              id: "comp-act-caress",
+              label: "♥ Nựng má",
+              w: 76,
+              active: false,
+              tip: "Nựng má cưng chiều vợ yêu Furina",
+              fn: () => this.callbacks.onTriggerCompanionAction?.("caress"),
+            },
+            {
+              id: "comp-act-hat",
+              label: hatOff ? "🎩 Đội mũ" : "🎩 Bỏ mũ",
+              w: 74,
+              active: hatOff,
+              tip: hatOff ? "Đội lại mũ chóp cho Furina" : "Tháo mũ chóp để Furina xõa tóc ở nhà",
+              fn: () => st.updateCompanionTuning({ companionHatOff: !hatOff }),
+            },
+            {
+              id: "comp-act-chat",
+              label: posture === "chat" ? "⇄ Xem TV" : "⇄ Ngắm bạn",
+              w: 82,
+              active: posture === "chat",
+              tip: "Đổi giữa cùng xem TV và quay mặt ngắm nhau",
+              fn: () => st.setCompanionPosture(posture === "chat" ? "tv" : "chat"),
+            },
+            {
+              id: "comp-act-sleep",
+              label: posture === "sleep" ? "☀ Dậy" : "☾ Ngủ êm",
+              w: 72,
+              active: posture === "sleep",
+              tip: "Cho Furina nhắm mắt tựa vào ngực anh ngủ êm",
+              fn: () => st.setCompanionPosture(posture === "sleep" ? "tv" : "sleep"),
+            },
+            {
+              id: "comp-act-music",
+              label: "♫ Vaguelette",
+              w: 88,
+              active: false,
+              gold: true,
+              tip: "Bật ngay bản La vaguelette để Furina khẽ hát cùng anh",
+              fn: playCompanionSong,
+            },
+          ]
+        : [
+            {
+              id: "comp-act-pat",
+              label: "♥ Xoa đầu",
+              w: 80,
+              active: false,
+              tip: `Xoa đầu ${activeSpec.name}`,
+              fn: () => this.callbacks.onTriggerHeadPat?.(),
+            },
+            {
+              id: "comp-act-chat",
+              label: posture === "chat" ? "⇄ Xem TV" : "⇄ Quay mặt",
+              w: 88,
+              active: posture === "chat",
+              tip:
+                posture === "chat"
+                  ? `Cho ${activeSpec.name} quay lại cùng xem TV`
+                  : `Cho ${activeSpec.name} quay mặt lại ngắm & nghe nhạc cùng bạn`,
+              fn: () => st.setCompanionPosture(posture === "chat" ? "tv" : "chat"),
+            },
+            {
+              id: "comp-act-sleep",
+              label: posture === "sleep" ? "☀ Thức dậy" : "☾ Tựa ngủ",
+              w: 82,
+              active: posture === "sleep",
+              tip:
+                posture === "sleep"
+                  ? `Đánh thức ${activeSpec.name} dậy nhẹ nhàng`
+                  : `Cho ${activeSpec.name} nhắm mắt tựa vào lòng bạn ngủ êm`,
+              fn: () => st.setCompanionPosture(posture === "sleep" ? "tv" : "sleep"),
+            },
+            {
+              id: "comp-act-music",
+              label: "▶ Nhạc gu",
+              w: 92,
+              active: false,
+              gold: true,
+              tip: `Bật băng nhạc ${activeSpec.faction} hợp với ${activeSpec.name}`,
+              fn: playCompanionSong,
+            },
+          ];
 
-      let ax = 950;
+      const totalBtnW = actBtns.reduce((acc, b, idx) => acc + b.w + (idx > 0 ? 5 : 0), 0);
+      let ax = 1318 - totalBtnW;
       for (const b of actBtns) {
         const hot = this.isHot(b.id);
         const bg = b.gold
@@ -1913,11 +2004,11 @@ export class CrtScreenController {
           this.strokeHotRR(c, ax, 637, b.w, 34, 7, hot || b.active, activeSpec.accentHex, 1.3);
         }
         c.textAlign = "center";
-        c.font = `800 9.8px ${FONT_UI}`;
+        c.font = `800 9.6px ${FONT_UI}`;
         c.fillStyle = b.gold || b.active ? "#0e1b24" : "#eef6fa";
         c.fillText(b.label, ax + b.w / 2, 654.5);
         this.addHit(b.id, ax, 637, b.w, 34, b.tip, b.fn);
-        ax += b.w + 6;
+        ax += b.w + 5;
       }
     } else {
       c.textAlign = "center";
