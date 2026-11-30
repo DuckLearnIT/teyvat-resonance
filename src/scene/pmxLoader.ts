@@ -36,13 +36,17 @@ export interface CharacterMorphChannels {
   blink: number[];
   happyEye: number[];
   gentleEye: number[];
+  surprisedEye: number[];
   smileMouth: number[];
 }
 
 export interface SharedAnime2DUniforms {
-  uRoomTint: { value: Vector3 };
+  uNightShadow: { value: Vector3 };
+  uNightLit: { value: Vector3 };
+  uFaceTint: { value: Vector3 };
   uRimColor: { value: Vector3 };
   uRimStrength: { value: number };
+  uOutlineDim: { value: number };
 }
 
 export interface LoadedPmxCharacter {
@@ -100,6 +104,7 @@ const WANTED_MORPH_PATTERNS: Array<{
   { bucket: 'happyEye', regex: /^(笑い|笑い1|笑い2|にっこり|smile)$/i },
   { bucket: 'happyEye', regex: /^(にこり)$/i, panel: 2 },
   { bucket: 'gentleEye', regex: /^(なごみ|なごみ1)$/i },
+  { bucket: 'surprisedEye', regex: /^(びっくり|びっくり1)$/i },
   { bucket: 'smileMouth', regex: /^(口角上げ|にやり|にやり２|ω)$/i },
 ];
 
@@ -222,17 +227,19 @@ function configureAnime2DCelMaterial(
   mat: MeshBasicMaterial,
   shared: SharedAnime2DUniforms,
   opts: {
-    materialKind: 0 | 1 | 2; // 0 = hair/outfit 2-tone cel, 1 = flat 2D skin/face, 2 = pure unlit eye/fx
+    materialKind: 0 | 1 | 2; // 0 = hair/outfit 2-tone night cel, 1 = flat 2D night skin/face, 2 = eye/fx
     matcapTex: Texture | null;
-    matcapMode: 0 | 1 | 2; // 0 = none, 1 = multiply (.sph), 2 = additive (.spa / mc)
+    matcapMode: 0 | 1 | 2;
   },
 ) {
   const hasMatcap = Boolean(opts.matcapTex && opts.matcapMode > 0);
   mat.customProgramCacheKey = () =>
-    `hoyoverse-2d-cel-v1-m${hasMatcap ? opts.matcapMode : 0}`;
+    `hoyoverse-2d-night-cel-v2-m${hasMatcap ? opts.matcapMode : 0}`;
 
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uRoomTint = shared.uRoomTint;
+    shader.uniforms.uNightShadow = shared.uNightShadow;
+    shader.uniforms.uNightLit = shared.uNightLit;
+    shader.uniforms.uFaceTint = shared.uFaceTint;
     shader.uniforms.uRimColor = shared.uRimColor;
     shader.uniforms.uRimStrength = shared.uRimStrength;
     shader.uniforms.uMatKind = { value: opts.materialKind };
@@ -261,7 +268,9 @@ varying vec3 vAnimeViewNormal;`,
         '#include <common>',
         `#include <common>
 varying vec3 vAnimeViewNormal;
-uniform vec3 uRoomTint;
+uniform vec3 uNightShadow;
+uniform vec3 uNightLit;
+uniform vec3 uFaceTint;
 uniform vec3 uRimColor;
 uniform float uRimStrength;
 uniform float uMatKind;
@@ -276,14 +285,15 @@ vec3 base2d = diffuseColor.rgb;
 vec3 animeCol = base2d;
 
 if ( uMatKind < 0.5 ) {
-  // 2D Anime Hair / Hat / Outfit: camera-relative key light + razor-sharp 2-tone cel step!
-  vec3 keyDir = normalize( vec3( 0.24, 0.55, 0.80 ) );
+  // 2D Anime Dark-Room Hair / Hat / Outfit:
+  // Razor-sharp 2-tone flat cel split between moody midnight-room shadow (~42%) and CRT-lit plane (~58%)
+  vec3 keyDir = normalize( vec3( 0.28, 0.62, 0.42 ) );
   float ndl = dot( N, keyDir );
-  float celStep = smoothstep( -0.18, -0.12, ndl );
+  float celStep = smoothstep( -0.05, 0.01, ndl );
 
-  // High-key colorful 2D anime shadow (cool periwinkle-indigo, never muddy 3D black!)
-  vec3 shadow2d = base2d * vec3( 0.79, 0.81, 0.91 );
-  animeCol = mix( shadow2d, base2d, celStep );
+  vec3 darkCel = base2d * uNightShadow;
+  vec3 litCel = base2d * uNightLit;
+  animeCol = mix( darkCel, litCel, celStep );
 
   ${
     hasMatcap
@@ -291,35 +301,43 @@ if ( uMatKind < 0.5 ) {
         ? `{
     vec2 mUv = vec2( N.x * 0.5 + 0.5, 0.5 - N.y * 0.5 );
     vec3 mc = texture2D( uAnimeMatcap, mUv ).rgb;
-    animeCol = min( vec3( 1.05 ), animeCol + mc * 0.11 );
+    animeCol = min( vec3( 0.95 ), animeCol + mc * 0.09 );
   }`
         : `{
     vec2 mUv = vec2( N.x * 0.5 + 0.5, 0.5 - N.y * 0.5 );
     vec3 mc = texture2D( uAnimeMatcap, mUv ).rgb;
-    animeCol = mix( animeCol, animeCol * mc, 0.45 );
+    animeCol = mix( animeCol, animeCol * mc, 0.40 );
   }`
       : ''
   }
 
-  // Crisp 2D cel rim stroke along upper hair/hat silhouette from CRT TV glow
-  float rim2d = smoothstep( 0.77, 0.82, 1.0 - abs( N.z ) ) * smoothstep( 0.05, 0.40, N.y );
-  animeCol += uRimColor * ( rim2d * uRimStrength );
+  // Razor-crisp 2D CRT Phosphor Rim Band along hair, hat & shoulder silhouette facing the TV
+  float tvRim = smoothstep( 0.65, 0.71, 1.0 - abs( N.z ) ) * smoothstep( -0.20, 0.35, N.y - N.z * 0.45 );
+  animeCol += uRimColor * ( tvRim * uRimStrength * ( 0.45 + 0.55 * base2d.b ) );
 } else if ( uMatKind < 1.5 ) {
-  // 2D Anime Face & Skin: pure flat 2D illustration (zero 3D nose/cheek polygon shadows!)
-  // Only a delicate 3% warm blush towards lower cheek/neck so skin reads like 2D cel art
-  vec3 warmSkinShadow = base2d * vec3( 0.98, 0.93, 0.93 );
-  float flatFace = smoothstep( -0.65, 0.15, N.y );
-  animeCol = mix( warmSkinShadow, base2d, flatFace );
+  // 2D Anime Night-Room Face & Skin:
+  // 100% flat 2D cel art (zero 3D nose/eye-socket polygon shadows!), graded to cozy dark-room key
+  vec3 skinDark = base2d * ( uFaceTint * vec3( 0.92, 0.90, 0.95 ) );
+  vec3 skinLit = base2d * uFaceTint;
+  float flatFace = smoothstep( -0.55, 0.15, N.y );
+  animeCol = mix( skinDark, skinLit, flatFace );
+
+  // Delicate 2px CRT glow rim along cheek/jaw profile edge when turning back
+  float cheekRim = smoothstep( 0.72, 0.78, 1.0 - abs( N.z ) ) * smoothstep( -0.15, 0.35, -N.z );
+  animeCol += uRimColor * ( cheekRim * uRimStrength * 0.38 );
+} else {
+  // Eyes, irises & star highlights keep a soft anime night-sparkle clarity
+  animeCol = base2d * mix( uFaceTint, vec3( 0.92, 0.94, 0.98 ), 0.45 );
 }
 
-vec3 outgoingLight = animeCol * uRoomTint;`,
+vec3 outgoingLight = animeCol;`,
       );
   };
 }
 
 /**
  * Injects Crisp 2D Anime Ink Line-Art (Inverted Hull along welded `outlineNormal`)
- * with texture-harmonized ink color (deep indigo on blue hair, warm umber on skin, etc.).
+ * graded into the cozy dark-room key.
  */
 function configureAnime2DOutlineMaterial(
   mat: MeshBasicMaterial,
@@ -330,10 +348,10 @@ function configureAnime2DOutlineMaterial(
     useCustomEdgeColor: number;
   },
 ) {
-  mat.customProgramCacheKey = () => 'hoyoverse-2d-outline-v1';
+  mat.customProgramCacheKey = () => 'hoyoverse-2d-night-outline-v2';
 
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uRoomTint = shared.uRoomTint;
+    shader.uniforms.uOutlineDim = shared.uOutlineDim;
     shader.uniforms.uOutlineThickness = { value: opts.thickness };
     shader.uniforms.uEdgeColor = { value: opts.edgeColor };
     shader.uniforms.uUseEdgeColor = { value: opts.useCustomEdgeColor };
@@ -354,7 +372,6 @@ uniform float uOutlineThickness;`,
         '#include <project_vertex>',
         `#include <project_vertex>
 #if defined( USE_SKINNING )
-  // BackSide defines FLIP_SIDED which negates transformedNormal; negate back to point outward!
   vec3 outViewN = normalize( -transformedNormal );
   vec2 clipN = mat2( projectionMatrix ) * outViewN.xy;
   float clipLen = length( clipN );
@@ -369,16 +386,15 @@ uniform float uOutlineThickness;`,
       .replace(
         '#include <common>',
         `#include <common>
-uniform vec3 uRoomTint;
+uniform float uOutlineDim;
 uniform vec3 uEdgeColor;
 uniform float uUseEdgeColor;`,
       )
       .replace(
         'vec3 outgoingLight = reflectedLight.indirectDiffuse;',
-        `// Color-harmonized 2D anime pen line (dark saturated tint of local albedo + PMX edgeColor)
-vec3 autoInk = diffuseColor.rgb * diffuseColor.rgb * vec3( 0.30, 0.24, 0.34 ) + vec3( 0.03, 0.025, 0.045 );
+        `vec3 autoInk = diffuseColor.rgb * diffuseColor.rgb * vec3( 0.26, 0.22, 0.32 ) + vec3( 0.02, 0.025, 0.04 );
 vec3 inkCol = mix( autoInk, uEdgeColor, uUseEdgeColor );
-vec3 outgoingLight = inkCol * uRoomTint;`,
+vec3 outgoingLight = inkCol * uOutlineDim;`,
       );
   };
 }
@@ -487,6 +503,7 @@ export async function loadPmxCharacter(
     blink: [],
     happyEye: [],
     gentleEye: [],
+    surprisedEye: [],
     smileMouth: [],
   };
   const morphPositions: Float32BufferAttribute[] = [];
@@ -666,9 +683,12 @@ export async function loadPmxCharacter(
   };
 
   const animeUniforms: SharedAnime2DUniforms = {
-    uRoomTint: { value: new Vector3(0.98, 0.98, 1.0) },
-    uRimColor: { value: new Vector3(0.45, 0.78, 1.0) },
-    uRimStrength: { value: 0.18 },
+    uNightShadow: { value: new Vector3(0.46, 0.54, 0.68) },
+    uNightLit: { value: new Vector3(0.72, 0.78, 0.87) },
+    uFaceTint: { value: new Vector3(0.76, 0.79, 0.86) },
+    uRimColor: { value: new Vector3(0.42, 0.76, 0.98) },
+    uRimStrength: { value: 0.32 },
+    uOutlineDim: { value: 0.72 },
   };
 
   const celMaterials: MeshBasicMaterial[] = [];
@@ -730,7 +750,7 @@ export async function loadPmxCharacter(
       SRGBColorSpace,
     );
     // ~1.5px crisp 2D pen line scaled subtly by authored PMX edgeSize
-    const outlineWidth = 0.0021 * Math.min(1.25, Math.max(0.55, pm.edgeSize / 0.55));
+    const outlineWidth = 0.0018 * Math.min(1.2, Math.max(0.55, pm.edgeSize / 0.55));
 
     const outlineMat = new MeshBasicMaterial({
       name: `${pm.name}_outline`,
@@ -854,7 +874,7 @@ export async function loadPmxCharacter(
 
   const headPosY = headIdx >= 0 ? data.bones[headIdx].position[1] : bboxMaxY * 0.82;
   const neckPosY = neckIdx >= 0 ? data.bones[neckIdx].position[1] : headPosY - 1.0;
-  const crownY = Math.min(bboxMaxY, headPosY + 3.6);
+  const crownY = Math.min(bboxMaxY, headPosY + 4.6);
 
   return {
     group,

@@ -202,6 +202,7 @@ export type CompanionId =
   | 'blackswan';
 
 export type CompanionSeat = 'center' | 'left' | 'right';
+export type CompanionPosture = 'tv' | 'chat' | 'sleep';
 
 export interface AppSettings {
   gameFilter?: GameFilter;
@@ -217,6 +218,7 @@ export interface AppSettings {
   lastTrackId?: string;
   companionId?: CompanionId;
   companionSeat?: CompanionSeat;
+  companionPosture?: CompanionPosture;
 }
 
 export type TvChannel = 'mood' | 'player' | 'library' | 'dna' | 'companion';

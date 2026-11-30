@@ -1781,103 +1781,144 @@ export class CrtScreenController {
       );
     });
 
-    // 3. Bottom Companion POV Status & Quick Interaction Bar
+    // 3. Bottom Companion POV Status & Multi-Interaction Bar
     fillRR(c, 668, 626, 658, 56, 8, "#122430");
     if (activeSpec) {
-      circle(c, 686, 646, 5, activeSpec.accentHex);
+      const posture = st.settings.companionPosture ?? "tv";
+      const postureTag =
+        posture === "chat"
+          ? "Đang quay mặt ngắm bạn"
+          : posture === "sleep"
+            ? "Đang tựa ngực ngủ êm"
+            : "Đang tựa lưng xem TV";
+
+      circle(c, 683, 645, 4.5, activeSpec.accentHex);
       c.textAlign = "left";
-      c.font = `800 11.5px ${FONT_UI}`;
+      c.font = `800 10.8px ${FONT_UI}`;
       c.fillStyle = "#eef7fb";
       c.fillText(
-        `${activeSpec.name} đang ngồi tựa trong lòng bạn cùng xem TV`,
-        698,
-        646,
+        this.clipText(c, `${activeSpec.shortName} • ${postureTag}`, 250),
+        694,
+        645,
       );
-      c.font = `500 9.8px ${FONT_UI}`;
+      c.font = `500 9.2px ${FONT_UI}`;
       c.fillStyle = "#88a4b2";
       c.fillText(
-        "Mẹo: Đưa chuột xoa đầu cô ấy ngay trước màn hình để cô ấy ngoái lại mỉm cười!",
-        698,
-        666,
+        "Giữ chuột kéo nhẹ để xoa đầu • Nhấp đúp quay mặt",
+        694,
+        664,
       );
 
-      // Head-pat button right on CRT
-      const patHot = this.isHot("comp-act-pat");
-      fillRR(
-        c,
-        1088,
-        637,
-        98,
-        34,
-        7,
-        patHot ? activeSpec.accentHex : "#233d4f",
-      );
-      this.strokeHotRR(c, 1088, 637, 98, 34, 7, !patHot, activeSpec.accentHex, 1.3);
-      c.textAlign = "center";
-      c.font = `800 10.5px ${FONT_UI}`;
-      c.fillStyle = patHot ? "#0e1b24" : "#f2f8fb";
-      c.fillText("♥ XOA ĐẦU", 1088 + 49, 654.5);
-      this.addHit(
-        "comp-act-pat",
-        1088,
-        637,
-        98,
-        34,
-        `Xoa đầu ${activeSpec.name}`,
-        () => this.callbacks.onTriggerHeadPat?.(),
-      );
-
-      // Play character's home-region / game music!
-      const favHot = this.isHot("comp-act-music");
-      fillRR(c, 1194, 637, 122, 34, 7, favHot ? "#e8bd65" : "#d6a44a");
-      c.font = `800 10.5px ${FONT_UI}`;
-      c.fillStyle = "#0e1c24";
-      c.fillText("▶ NHẠC HỢP GU", 1194 + 61, 654.5);
-      this.addHit(
-        "comp-act-music",
-        1194,
-        637,
-        122,
-        34,
-        `Bật băng nhạc ${activeSpec.faction} hợp với ${activeSpec.name}`,
-        () => {
-          const favRegs = activeSpec.favoriteRegions ?? [];
-          const candidates = st.tracks.filter(
-            (t) =>
-              Boolean(t.youtubeId) &&
-              (t.game ?? "genshin") === activeSpec.game &&
-              (favRegs.length === 0 || favRegs.some((r) => t.region.includes(r))),
-          );
-          const fallback =
-            candidates.length >= 5
-              ? candidates
-              : st.tracks.filter(
-                  (t) => Boolean(t.youtubeId) && (t.game ?? "genshin") === activeSpec.game,
-                );
-          if (fallback.length > 0) {
-            const scored = fallback
-              .map((t) =>
-                scoreTrack(
-                  t,
-                  {
-                    moodId: st.settings.activeMood,
-                    vocalFilter: st.settings.vocalFilter,
-                    energyOffset: st.settings.energyOffset,
-                    discoveryDial: st.settings.discoveryDial,
-                  },
-                  st.tasteProfile,
-                ),
-              )
-              .sort((a, b) => b.score - a.score)
-              .slice(0, 25);
-            st.insertTapeAndPlayList(
-              scored,
-              0,
-              `Tuyển tập ${activeSpec.faction} cùng ${activeSpec.shortName}`,
-            );
-          }
+      // 4 Interactive Action Buttons: Xoa đầu | Quay mặt | Tựa ngủ | Nhạc gu
+      const actBtns: Array<{
+        id: string;
+        label: string;
+        w: number;
+        active: boolean;
+        gold?: boolean;
+        tip: string;
+        fn: () => void;
+      }> = [
+        {
+          id: "comp-act-pat",
+          label: "♥ Xoa đầu",
+          w: 82,
+          active: false,
+          tip: `Xoa đầu ${activeSpec.name}`,
+          fn: () => this.callbacks.onTriggerHeadPat?.(),
         },
-      );
+        {
+          id: "comp-act-chat",
+          label: posture === "chat" ? "⇄ Xem TV" : "⇄ Quay mặt",
+          w: 90,
+          active: posture === "chat",
+          tip:
+            posture === "chat"
+              ? `Cho ${activeSpec.name} quay lại cùng xem TV`
+              : `Cho ${activeSpec.name} quay mặt lại ngắm & nghe nhạc cùng bạn`,
+          fn: () => st.setCompanionPosture(posture === "chat" ? "tv" : "chat"),
+        },
+        {
+          id: "comp-act-sleep",
+          label: posture === "sleep" ? "☀ Thức dậy" : "☾ Tựa ngủ",
+          w: 84,
+          active: posture === "sleep",
+          tip:
+            posture === "sleep"
+              ? `Đánh thức ${activeSpec.name} dậy nhẹ nhàng`
+              : `Cho ${activeSpec.name} nhắm mắt tựa vào lòng bạn ngủ êm`,
+          fn: () => st.setCompanionPosture(posture === "sleep" ? "tv" : "sleep"),
+        },
+        {
+          id: "comp-act-music",
+          label: "▶ Nhạc gu",
+          w: 94,
+          active: false,
+          gold: true,
+          tip: `Bật băng nhạc ${activeSpec.faction} hợp với ${activeSpec.name}`,
+          fn: () => {
+            const favRegs = activeSpec.favoriteRegions ?? [];
+            const candidates = st.tracks.filter(
+              (t) =>
+                Boolean(t.youtubeId) &&
+                (t.game ?? "genshin") === activeSpec.game &&
+                (favRegs.length === 0 || favRegs.some((r) => t.region.includes(r))),
+            );
+            const fallback =
+              candidates.length >= 5
+                ? candidates
+                : st.tracks.filter(
+                    (t) => Boolean(t.youtubeId) && (t.game ?? "genshin") === activeSpec.game,
+                  );
+            if (fallback.length > 0) {
+              const scored = fallback
+                .map((t) =>
+                  scoreTrack(
+                    t,
+                    {
+                      moodId: st.settings.activeMood,
+                      vocalFilter: st.settings.vocalFilter,
+                      energyOffset: st.settings.energyOffset,
+                      discoveryDial: st.settings.discoveryDial,
+                    },
+                    st.tasteProfile,
+                  ),
+                )
+                .sort((a, b) => b.score - a.score)
+                .slice(0, 25);
+              st.insertTapeAndPlayList(
+                scored,
+                0,
+                `Tuyển tập ${activeSpec.faction} cùng ${activeSpec.shortName}`,
+              );
+            }
+          },
+        },
+      ];
+
+      let ax = 950;
+      for (const b of actBtns) {
+        const hot = this.isHot(b.id);
+        const bg = b.gold
+          ? hot
+            ? "#e8bd65"
+            : "#d6a44a"
+          : b.active
+            ? activeSpec.accentHex
+            : hot
+              ? "#29495e"
+              : "#1c3344";
+        fillRR(c, ax, 637, b.w, 34, 7, bg);
+        if (!b.gold) {
+          this.strokeHotRR(c, ax, 637, b.w, 34, 7, hot || b.active, activeSpec.accentHex, 1.3);
+        }
+        c.textAlign = "center";
+        c.font = `800 9.8px ${FONT_UI}`;
+        c.fillStyle = b.gold || b.active ? "#0e1b24" : "#eef6fa";
+        c.fillText(b.label, ax + b.w / 2, 654.5);
+        this.addHit(b.id, ax, 637, b.w, 34, b.tip, b.fn);
+        ax += b.w + 6;
+      }
     } else {
       c.textAlign = "center";
       c.font = `700 11.5px ${FONT_UI}`;

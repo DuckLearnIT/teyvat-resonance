@@ -28,6 +28,7 @@ import type {
   Album,
   AppSettings,
   CompanionId,
+  CompanionPosture,
   CompanionSeat,
   GameFilter,
   GeneratedPlaylist,
@@ -139,6 +140,7 @@ interface AppState {
   setDiscoveryDial: (dial: number) => void;
   setCompanionId: (companionId: CompanionId) => void;
   setCompanionSeat: (companionSeat: CompanionSeat) => void;
+  setCompanionPosture: (posture: CompanionPosture) => void;
   refreshMoodPreview: () => void;
   refreshAutoMixes: () => void;
 
@@ -525,6 +527,23 @@ export const useAppStore = create<AppState>((set, get) => ({
       right: 'VỊ TRÍ NGỒI: NÉP BÊN PHẢI',
     };
     get().showOsd(seatNames[companionSeat]);
+  },
+
+  setCompanionPosture: (companionPosture) => {
+    playButtonPress(get().sfxEnabled);
+    const nextSettings = { ...get().settings, companionPosture };
+    set({ settings: nextSettings });
+    persistSettingsDebounced(nextSettings);
+    const compId = nextSettings.companionId ?? 'furina';
+    const spec = compId !== 'none' ? COMPANION_MAP[compId] : null;
+    const name = spec?.shortName ?? 'Bạn đồng hành';
+    if (companionPosture === 'chat') {
+      get().showOsd(`♥ ${name}: "Quay lại nhìn bạn nghe nhạc thích hơn nè~"` );
+    } else if (companionPosture === 'sleep') {
+      get().showOsd(`☾ ${name} đang lim dim tựa vào ngực bạn nghe nhạc đêm...`);
+    } else {
+      get().showOsd(`▶ ${name} tựa lưng cùng bạn xem màn hình TV`);
+    }
   },
 
   refreshMoodPreview: () => {

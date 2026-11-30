@@ -203,9 +203,16 @@ export class RoomEngine {
   private pressedVcrAction: VcrActionId | null = null;
   private hoveredKnobIndex: number | null = null;
   private hoveredFader = false;
-  private hoveredCompanion = false;
-  private headRubAccum = 0;
-  private lastRubClient = { x: 0, y: 0 };
+  private hoveredCompanionZone: "head" | "shoulder" | null = null;
+  private companionPointerDown: {
+    zone: "head" | "shoulder";
+    startX: number;
+    startY: number;
+    lastX: number;
+    downMs: number;
+    dragged: boolean;
+  } | null = null;
+  private lastCompanionClickMs = 0;
   private lastHoverSoundKey = "";
 
   private insertedSlotIndex: number | null = null;
@@ -298,13 +305,27 @@ export class RoomEngine {
 
       if (
         state.settings.companionId !== prev.settings.companionId ||
-        state.settings.companionSeat !== prev.settings.companionSeat
+        state.settings.companionSeat !== prev.settings.companionSeat ||
+        state.settings.companionPosture !== prev.settings.companionPosture
       ) {
         this.companionController.setCompanion(
           state.settings.companionId ?? "furina",
           state.settings.companionSeat ?? "center",
+          state.settings.companionPosture ?? "tv",
         );
         this.companionController.setSeat(state.settings.companionSeat ?? "center");
+        this.companionController.setPosture(state.settings.companionPosture ?? "tv");
+      }
+
+      if (state.currentTrack && state.currentTrack !== prev.currentTrack && this.windowFocused) {
+        const msg = this.companionController.triggerRoomMusicEvent(
+          "tape_insert",
+          state.currentTrack,
+          performance.now() / 1000,
+        );
+        if (msg) {
+          window.setTimeout(() => useAppStore.getState().showOsd(msg), 650);
+        }
       }
 
       // Check if ONLY playback currentTime/duration ticked so we don't wake GPU 4x/sec!
@@ -366,6 +387,7 @@ export class RoomEngine {
     this.companionController.setCompanion(
       initSettings.companionId ?? "furina",
       initSettings.companionSeat ?? "center",
+      initSettings.companionPosture ?? "tv",
     );
     this.crtDirty = true;
     this.vcrDirty = true;
@@ -811,8 +833,23 @@ export class RoomEngine {
         st.togglePlayPause();
         break;
       case "like":
-        if (st.currentTrack) st.toggleLike(st.currentTrack);
-        else st.pushToast("Hãy đút băng bài hát trước khi thả tim.", "info");
+        if (st.currentTrack) {
+          const wasLiked = Boolean(st.tasteProfile.trackStats[st.currentTrack.id]?.liked);
+          st.toggleLike(st.currentTrack);
+          if (!wasLiked) {
+            const msg = this.companionController.triggerRoomMusicEvent(
+              "like_track",
+              st.currentTrack,
+              performance.now() / 1000,
+            );
+            if (msg) {
+              window.setTimeout(() => useAppStore.getState().showOsd(msg), 550);
+            }
+            this.wakeLoop(3000);
+          }
+        } else {
+          st.pushToast("Hãy đút băng bài hát trước khi thả tim.", "info");
+        }
         break;
       case "dislike":
         if (st.currentTrack) st.dislikeTrack(st.currentTrack);
@@ -842,6 +879,30 @@ export class RoomEngine {
 
     if (this.faderDragging) {
       this.updateFaderFromClientY(e.clientY);
+      return;
+    }
+
+    if (this.companionPointerDown) {
+      const cp = this.companionPointerDown;
+      const dx = e.clientX - cp.lastX;
+      cp.lastX = e.clientX;
+      if (Math.hypot(e.clientX - cp.startX, e.clientY - cp.startY) > 7) {
+        cp.dragged = true;
+        this.renderer.domElement.style.cursor = "grabbing";
+        this.companionController.updateHeadRub(dx);
+        const spec = this.companionController.currentSpec;
+        if (spec) {
+          this.options.onHoverHint?.({
+            kind: "companion",
+            title: `♥ Đang xoa đầu ${spec.name}~`,
+            subtitle: "Di nhẹ chuột trái/phải • Nhả chuột để xem phản ứng",
+            badge: "TƯƠNG TÁC THÂN MẬT",
+            accent: spec.accentHex,
+            clientX: e.clientX,
+            clientY: e.clientY,
+          });
+        }
+      }
       return;
     }
 
@@ -910,14 +971,14 @@ export class RoomEngine {
     const top = hits.find((h) => h.object.visible);
     const compHits =
       !this.tapeDrag?.dragging && this.companionController.headHitMesh.visible
-        ? this.raycaster.intersectObject(this.companionController.headHitMesh, false)
+        ? this.raycaster.intersectObjects(this.companionController.hitMeshes, false)
         : [];
 
     let nextTapeHover: number | null = null;
     let nextVcrHover: VcrActionId | null = null;
     let nextKnobHover: number | null = null;
     let nextFaderHover = false;
-    let nextCompanionHover = false;
+    let nextCompanionZone: "head" | "shoulder" | null = null;
     let nextCrtHover: string | null = null;
     let hint: HoverHint | null = null;
     let cursor = "default";
@@ -1025,7 +1086,7 @@ export class RoomEngine {
       }
     }
 
-    // Foreground POV Companion Head-Pat Hover & Gentle Mouse-Rub Detection
+    // Foreground POV Companion Hover (Smart Passive Hover: NEVER turns head automatically on hover!)
     const compSpec = this.companionController.currentSpec;
     if (
       compHits.length > 0 &&
@@ -1036,38 +1097,27 @@ export class RoomEngine {
       !nextFaderHover &&
       (nextVcrHover === null || nextVcrHover === "slot")
     ) {
+      const hitZone =
+        (compHits[0].object.userData.zone as "head" | "shoulder" | undefined) ?? "head";
       nextVcrHover = null;
-      nextCompanionHover = true;
-      cursor = "pointer";
-      soundKey = `companion-${compSpec.id}`;
+      nextCompanionZone = hitZone;
+      cursor = hitZone === "head" ? "grab" : "pointer";
+      const posture = useAppStore.getState().settings.companionPosture ?? "tv";
       hint = {
         kind: "companion",
-        title: `♥ Xoa đầu ${compSpec.name}`,
-        subtitle: "Bấm hoặc xoa nhẹ chuột lên đầu để cô ấy ngoái lại mỉm cười!",
+        title:
+          hitZone === "head"
+            ? `${compSpec.name} • Giữ chuột xoa đầu / Bấm gọi`
+            : `${compSpec.name} • Chạm vai / Đổi tư thế`,
+        subtitle:
+          posture === "chat"
+            ? "Nhấp đúp để quay lại xem TV • Giữ kéo trên đầu để xoa đầu"
+            : "Giữ chuột kéo nhẹ để xoa đầu • Nhấp đúp để quay mặt trò chuyện",
         badge: "BẠN ĐỒNG HÀNH POV",
         accent: compSpec.accentHex,
         clientX,
         clientY,
       };
-
-      if (this.hoveredCompanion) {
-        const dx = clientX - this.lastRubClient.x;
-        const dy = clientY - this.lastRubClient.y;
-        const stepDist = Math.hypot(dx, dy);
-        if (stepDist < 90) {
-          this.headRubAccum += stepDist;
-          if (this.headRubAccum > 145) {
-            this.headRubAccum = 0;
-            this.triggerCompanionPat();
-          }
-        }
-      } else {
-        this.headRubAccum = 0;
-      }
-      this.lastRubClient.x = clientX;
-      this.lastRubClient.y = clientY;
-    } else {
-      this.headRubAccum = 0;
     }
 
     if (soundKey && soundKey !== this.lastHoverSoundKey) {
@@ -1081,7 +1131,7 @@ export class RoomEngine {
     this.hoveredVcrAction = nextVcrHover;
     this.hoveredKnobIndex = nextKnobHover;
     this.hoveredFader = nextFaderHover;
-    this.hoveredCompanion = nextCompanionHover;
+    this.hoveredCompanionZone = nextCompanionZone;
 
     if (this.crtController.hoveredHitId !== nextCrtHover) {
       this.crtController.hoveredHitId = nextCrtHover;
@@ -1096,8 +1146,16 @@ export class RoomEngine {
     this.wakeLoop(1800);
 
     this.performHoverRaycast(e.clientX, e.clientY);
-    if (this.hoveredCompanion) {
-      this.triggerCompanionPat();
+    if (this.hoveredCompanionZone !== null) {
+      this.companionPointerDown = {
+        zone: this.hoveredCompanionZone,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        downMs: performance.now(),
+        dragged: false,
+      };
+      this.companionController.beginHeadRub();
       return;
     }
 
@@ -1190,6 +1248,40 @@ export class RoomEngine {
       return;
     }
 
+    if (this.companionPointerDown) {
+      const cp = this.companionPointerDown;
+      this.companionPointerDown = null;
+      const nowMs = performance.now();
+      const nowSec = nowMs / 1000;
+      const rubLine = this.companionController.endHeadRub(nowSec);
+      const st = useAppStore.getState();
+
+      if (cp.dragged) {
+        if (rubLine) {
+          playHoverTick(st.sfxEnabled, 1.38);
+          st.showOsd(`♥ ${rubLine}`);
+        }
+        this.wakeLoop(3800);
+      } else if (nowMs - this.lastCompanionClickMs < 340) {
+        // Double-click: toggle between Watching TV together ("tv") & Facing Viewer ("chat")!
+        this.lastCompanionClickMs = 0;
+        const curPosture = st.settings.companionPosture ?? "tv";
+        st.setCompanionPosture(curPosture === "chat" ? "tv" : "chat");
+        this.wakeLoop(3200);
+      } else {
+        // Intentional single click: varied smart tap reaction!
+        this.lastCompanionClickMs = nowMs;
+        const tapLine = this.companionController.triggerSmartTap(cp.zone, nowSec);
+        if (tapLine) {
+          playHoverTick(st.sfxEnabled, 1.28);
+          st.showOsd(`♥ ${tapLine}`);
+        }
+        this.wakeLoop(3600);
+      }
+      this.performHoverRaycast(e.clientX, e.clientY);
+      return;
+    }
+
     if (this.tapeDrag && this.room) {
       const drag = this.tapeDrag;
       this.tapeDrag = null;
@@ -1273,8 +1365,7 @@ export class RoomEngine {
     this.pressedVcrAction = null;
     this.hoveredKnobIndex = null;
     this.hoveredFader = false;
-    this.hoveredCompanion = false;
-    this.headRubAccum = 0;
+    this.hoveredCompanionZone = null;
     this.lastHoverSoundKey = "";
     if (this.crtController.hoveredHitId !== null) {
       this.crtController.hoveredHitId = null;
@@ -1940,6 +2031,7 @@ export class RoomEngine {
       this.connect.t0 > 0 ||
       this.tapeFlight !== null ||
       Boolean(this.tapeDrag?.dragging) ||
+      this.companionController.isAnimatingReaction ||
       this.faderDragging ||
       this.crtDraggingHit !== null;
 
@@ -2004,7 +2096,7 @@ export class RoomEngine {
       moodAccentHex: moodAccent,
       cameraPos: this.camera.position,
       holdingOrInsertingTape: Boolean(this.tapeDrag?.dragging) || this.tapeFlight !== null,
-      headHovered: this.hoveredCompanion,
+      hoveredZone: this.hoveredCompanionZone,
     });
 
     this.renderer.render(this.scene, this.camera);

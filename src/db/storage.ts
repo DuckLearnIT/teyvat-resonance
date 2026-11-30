@@ -46,6 +46,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   unplayableYoutubeIds: [],
   companionId: 'furina',
   companionSeat: 'center',
+  companionPosture: 'tv',
 };
 
 let dbPromise: Promise<IDBPDatabase<TeyvatResonanceDB>> | null = null;
