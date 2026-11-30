@@ -1,19 +1,18 @@
 import { Parser, type ParsedPmx } from 'mmd-parser';
 import {
+  BackSide,
   Bone,
   BufferGeometry,
   Color,
-  DataTexture,
   DoubleSide,
   Float32BufferAttribute,
   FrontSide,
+  Group,
   LinearFilter,
   LinearMipmapLinearFilter,
-  MeshToonMaterial,
-  NearestFilter,
+  MeshBasicMaterial,
   Quaternion,
   RepeatWrapping,
-  RGBAFormat,
   Skeleton,
   SkinnedMesh,
   SRGBColorSpace,
@@ -21,6 +20,7 @@ import {
   TextureLoader,
   Uint16BufferAttribute,
   Uint32BufferAttribute,
+  Vector3,
 } from 'three';
 import { TGALoader } from 'three/examples/jsm/loaders/TGALoader.js';
 import { MMD_CDN_BASE } from '../data/companions';
@@ -39,8 +39,17 @@ export interface CharacterMorphChannels {
   smileMouth: number[];
 }
 
+export interface SharedAnime2DUniforms {
+  uRoomTint: { value: Vector3 };
+  uRimColor: { value: Vector3 };
+  uRimStrength: { value: number };
+}
+
 export interface LoadedPmxCharacter {
+  group: Group;
   mesh: SkinnedMesh;
+  outlineMesh: SkinnedMesh;
+  animeUniforms: SharedAnime2DUniforms;
   bonesByName: Map<string, Bone>;
   morphs: CharacterMorphChannels;
   hairBones: DynamicHairBone[];
@@ -54,32 +63,12 @@ export interface LoadedPmxCharacter {
 }
 
 let sharedParser: Parser | null = null;
-let sharedGradientMap: DataTexture | null = null;
 
 function getParser(): Parser {
   if (!sharedParser) {
     sharedParser = new Parser();
   }
   return sharedParser;
-}
-
-/** Soft 4-band HoYoverse anime cel-shading ramp so room shadows stay warm & readable. */
-function getAnimeToonRamp(): DataTexture {
-  if (sharedGradientMap) return sharedGradientMap;
-  const data = new Uint8Array([
-    162, 168, 184, 255,
-    194, 198, 210, 255,
-    230, 232, 238, 255,
-    255, 255, 255, 255,
-  ]);
-  const tex = new DataTexture(data, 4, 1, RGBAFormat);
-  tex.minFilter = NearestFilter;
-  tex.magFilter = NearestFilter;
-  tex.colorSpace = SRGBColorSpace;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-  sharedGradientMap = tex;
-  return tex;
 }
 
 export function resolvePmxAssetUrl(pmxDir: string, relFile: string): string {
@@ -109,15 +98,53 @@ const WANTED_MORPH_PATTERNS: Array<{
 }> = [
   { bucket: 'blink', regex: /^(まばたき|瞬き|blink)$/i },
   { bucket: 'happyEye', regex: /^(笑い|笑い1|笑い2|にっこり|smile)$/i },
-  { bucket: 'happyEye', regex: /^(にこり)$/i, panel: 2 }, // Only if in Eye panel (2), not Brow (1)!
+  { bucket: 'happyEye', regex: /^(にこり)$/i, panel: 2 },
   { bucket: 'gentleEye', regex: /^(なごみ|なごみ1)$/i },
   { bucket: 'smileMouth', regex: /^(口角上げ|にやり|にやり２|ω)$/i },
 ];
 
 /**
- * Checks whether triangles in a material group sample semi-transparent/cutout texels
- * (e.g. Furina's `spa_h.png` hair halo overlay or Firefly's `表情.png` expression sheet).
+ * Welds split hard-edge normals at identical vertex positions so inverted-hull
+ * 2D anime ink outlines never split open at hat brims, crowns, or sharp collars.
  */
+function computeSmoothOutlineNormals(
+  positions: Float32Array,
+  normals: Float32Array,
+  vCount: number,
+): Float32Array {
+  const buckets = new Map<string, [number, number, number]>();
+  for (let i = 0; i < vCount; i++) {
+    const p3 = i * 3;
+    const key = `${Math.round(positions[p3] * 1000)},${Math.round(positions[p3 + 1] * 1000)},${Math.round(positions[p3 + 2] * 1000)}`;
+    let acc = buckets.get(key);
+    if (!acc) {
+      acc = [0, 0, 0];
+      buckets.set(key, acc);
+    }
+    acc[0] += normals[p3];
+    acc[1] += normals[p3 + 1];
+    acc[2] += normals[p3 + 2];
+  }
+
+  const smooth = new Float32Array(vCount * 3);
+  for (let i = 0; i < vCount; i++) {
+    const p3 = i * 3;
+    const key = `${Math.round(positions[p3] * 1000)},${Math.round(positions[p3 + 1] * 1000)},${Math.round(positions[p3 + 2] * 1000)}`;
+    const acc = buckets.get(key)!;
+    const len = Math.hypot(acc[0], acc[1], acc[2]);
+    if (len > 1e-5) {
+      smooth[p3] = acc[0] / len;
+      smooth[p3 + 1] = acc[1] / len;
+      smooth[p3 + 2] = acc[2] / len;
+    } else {
+      smooth[p3] = normals[p3];
+      smooth[p3 + 1] = normals[p3 + 1];
+      smooth[p3 + 2] = normals[p3 + 2];
+    }
+  }
+  return smooth;
+}
+
 function groupUsesAlphaCutout(
   image: HTMLImageElement | ImageBitmap | ImageData,
   uvAttr: Float32BufferAttribute,
@@ -136,7 +163,6 @@ function groupUsesAlphaCutout(
     return sampleUvAlpha(pixels, width, height, uvAttr, indexArr, groupStart, groupCount);
   } else {
     const canvas = document.createElement('canvas');
-    // Downsample large 2K/4K textures to max 512x512 for ultra-fast <1ms alpha inspection
     const cw = Math.min(512, width);
     const ch = Math.min(512, height);
     canvas.width = cw;
@@ -166,7 +192,6 @@ function sampleUvAlpha(
     return pixels[(y * w + x) * 4 + 3];
   };
 
-  // Sample up to 240 triangles evenly across the group for O(1) speed
   const triCount = Math.floor(groupCount / 3);
   const step = Math.max(1, Math.floor(triCount / 240));
   for (let t = 0; t < triCount; t += step) {
@@ -184,6 +209,178 @@ function sampleUvAlpha(
     if (alphaAt(cx / 3, cy / 3) < 250) return true;
   }
   return false;
+}
+
+/**
+ * Injects HoYoverse-style 2D Flat Anime Cel Shading into MeshBasicMaterial:
+ * - Face, skin, and eyes stay flat, luminous 2D illustration (zero 3D nose/cheek shadows!)
+ * - Hair & clothes use a camera-relative 2D key light with a razor-crisp 2-tone cel step
+ *   and cool-periwinkle anime cel shadow (never dark 3D Lambert/Phong gradients!)
+ * - Supports PMX MatCap sphere maps (.sph multiply / .spa & mc*.png additive gold & hair sheen)
+ */
+function configureAnime2DCelMaterial(
+  mat: MeshBasicMaterial,
+  shared: SharedAnime2DUniforms,
+  opts: {
+    materialKind: 0 | 1 | 2; // 0 = hair/outfit 2-tone cel, 1 = flat 2D skin/face, 2 = pure unlit eye/fx
+    matcapTex: Texture | null;
+    matcapMode: 0 | 1 | 2; // 0 = none, 1 = multiply (.sph), 2 = additive (.spa / mc)
+  },
+) {
+  const hasMatcap = Boolean(opts.matcapTex && opts.matcapMode > 0);
+  mat.customProgramCacheKey = () =>
+    `hoyoverse-2d-cel-v1-m${hasMatcap ? opts.matcapMode : 0}`;
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRoomTint = shared.uRoomTint;
+    shader.uniforms.uRimColor = shared.uRimColor;
+    shader.uniforms.uRimStrength = shared.uRimStrength;
+    shader.uniforms.uMatKind = { value: opts.materialKind };
+    if (hasMatcap && opts.matcapTex) {
+      shader.uniforms.uAnimeMatcap = { value: opts.matcapTex };
+    }
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vAnimeViewNormal;`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+#if defined( USE_SKINNING )
+  vAnimeViewNormal = normalize( transformedNormal );
+#else
+  vAnimeViewNormal = normalize( normalMatrix * normal );
+#endif`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vAnimeViewNormal;
+uniform vec3 uRoomTint;
+uniform vec3 uRimColor;
+uniform float uRimStrength;
+uniform float uMatKind;
+${hasMatcap ? 'uniform sampler2D uAnimeMatcap;' : ''}`,
+      )
+      .replace(
+        'vec3 outgoingLight = reflectedLight.indirectDiffuse;',
+        `vec3 N = normalize( vAnimeViewNormal );
+if ( !gl_FrontFacing ) N = -N;
+
+vec3 base2d = diffuseColor.rgb;
+vec3 animeCol = base2d;
+
+if ( uMatKind < 0.5 ) {
+  // 2D Anime Hair / Hat / Outfit: camera-relative key light + razor-sharp 2-tone cel step!
+  vec3 keyDir = normalize( vec3( 0.24, 0.55, 0.80 ) );
+  float ndl = dot( N, keyDir );
+  float celStep = smoothstep( -0.18, -0.12, ndl );
+
+  // High-key colorful 2D anime shadow (cool periwinkle-indigo, never muddy 3D black!)
+  vec3 shadow2d = base2d * vec3( 0.79, 0.81, 0.91 );
+  animeCol = mix( shadow2d, base2d, celStep );
+
+  ${
+    hasMatcap
+      ? opts.matcapMode === 2
+        ? `{
+    vec2 mUv = vec2( N.x * 0.5 + 0.5, 0.5 - N.y * 0.5 );
+    vec3 mc = texture2D( uAnimeMatcap, mUv ).rgb;
+    animeCol = min( vec3( 1.05 ), animeCol + mc * 0.11 );
+  }`
+        : `{
+    vec2 mUv = vec2( N.x * 0.5 + 0.5, 0.5 - N.y * 0.5 );
+    vec3 mc = texture2D( uAnimeMatcap, mUv ).rgb;
+    animeCol = mix( animeCol, animeCol * mc, 0.45 );
+  }`
+      : ''
+  }
+
+  // Crisp 2D cel rim stroke along upper hair/hat silhouette from CRT TV glow
+  float rim2d = smoothstep( 0.77, 0.82, 1.0 - abs( N.z ) ) * smoothstep( 0.05, 0.40, N.y );
+  animeCol += uRimColor * ( rim2d * uRimStrength );
+} else if ( uMatKind < 1.5 ) {
+  // 2D Anime Face & Skin: pure flat 2D illustration (zero 3D nose/cheek polygon shadows!)
+  // Only a delicate 3% warm blush towards lower cheek/neck so skin reads like 2D cel art
+  vec3 warmSkinShadow = base2d * vec3( 0.98, 0.93, 0.93 );
+  float flatFace = smoothstep( -0.65, 0.15, N.y );
+  animeCol = mix( warmSkinShadow, base2d, flatFace );
+}
+
+vec3 outgoingLight = animeCol * uRoomTint;`,
+      );
+  };
+}
+
+/**
+ * Injects Crisp 2D Anime Ink Line-Art (Inverted Hull along welded `outlineNormal`)
+ * with texture-harmonized ink color (deep indigo on blue hair, warm umber on skin, etc.).
+ */
+function configureAnime2DOutlineMaterial(
+  mat: MeshBasicMaterial,
+  shared: SharedAnime2DUniforms,
+  opts: {
+    thickness: number;
+    edgeColor: Color;
+    useCustomEdgeColor: number;
+  },
+) {
+  mat.customProgramCacheKey = () => 'hoyoverse-2d-outline-v1';
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRoomTint = shared.uRoomTint;
+    shader.uniforms.uOutlineThickness = { value: opts.thickness };
+    shader.uniforms.uEdgeColor = { value: opts.edgeColor };
+    shader.uniforms.uUseEdgeColor = { value: opts.useCustomEdgeColor };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+attribute vec3 outlineNormal;
+attribute float aEdgeRatio;
+uniform float uOutlineThickness;`,
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `vec3 objectNormal = outlineNormal;`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+#if defined( USE_SKINNING )
+  // BackSide defines FLIP_SIDED which negates transformedNormal; negate back to point outward!
+  vec3 outViewN = normalize( -transformedNormal );
+  vec2 clipN = mat2( projectionMatrix ) * outViewN.xy;
+  float clipLen = length( clipN );
+  vec2 screenDir = clipLen > 1e-5 ? clipN / clipLen : vec2( 0.0 );
+  float strokeW = uOutlineThickness * clamp( aEdgeRatio, 0.0, 1.2 );
+  gl_Position.xy += screenDir * vec2( 0.62, 1.0 ) * strokeW * gl_Position.w;
+  gl_Position.z += 0.00035 * gl_Position.w;
+#endif`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform vec3 uRoomTint;
+uniform vec3 uEdgeColor;
+uniform float uUseEdgeColor;`,
+      )
+      .replace(
+        'vec3 outgoingLight = reflectedLight.indirectDiffuse;',
+        `// Color-harmonized 2D anime pen line (dark saturated tint of local albedo + PMX edgeColor)
+vec3 autoInk = diffuseColor.rgb * diffuseColor.rgb * vec3( 0.30, 0.24, 0.34 ) + vec3( 0.03, 0.025, 0.045 );
+vec3 inkCol = mix( autoInk, uEdgeColor, uUseEdgeColor );
+vec3 outgoingLight = inkCol * uRoomTint;`,
+      );
+  };
 }
 
 export async function loadPmxCharacter(
@@ -205,10 +402,11 @@ export async function loadPmxCharacter(
   const data: ParsedPmx = getParser().parsePmx(buffer, true);
   const vCount = data.metadata.vertexCount;
 
-  // 1. Build Vertex Buffers & Metrics
+  // 1. Build Vertex Buffers & Welded Smooth Outline Normals
   const positions = new Float32Array(vCount * 3);
   const normals = new Float32Array(vCount * 3);
   const uvs = new Float32Array(vCount * 2);
+  const edgeRatios = new Float32Array(vCount);
   const skinIndices = new Uint16Array(vCount * 4);
   const skinWeights = new Float32Array(vCount * 4);
 
@@ -224,6 +422,8 @@ export async function loadPmxCharacter(
     normals[p3] = v.normal[0];
     normals[p3 + 1] = v.normal[1];
     normals[p3 + 2] = v.normal[2];
+
+    edgeRatios[i] = typeof v.edgeRatio === 'number' && Number.isFinite(v.edgeRatio) ? v.edgeRatio : 1.0;
 
     const u2 = i * 2;
     uvs[u2] = Number.isFinite(v.uv[0]) ? v.uv[0] : 0;
@@ -245,6 +445,8 @@ export async function loadPmxCharacter(
     }
   }
 
+  const smoothOutlineNormals = computeSmoothOutlineNormals(positions, normals, vCount);
+
   const fCount = data.metadata.faceCount;
   const indices =
     vCount > 65535 ? new Uint32Array(fCount * 3) : new Uint16Array(fCount * 3);
@@ -262,6 +464,8 @@ export async function loadPmxCharacter(
   const uvAttr = new Float32BufferAttribute(uvs, 2);
   geometry.setAttribute('position', posAttr);
   geometry.setAttribute('normal', normAttr);
+  geometry.setAttribute('outlineNormal', new Float32BufferAttribute(smoothOutlineNormals, 3));
+  geometry.setAttribute('aEdgeRatio', new Float32BufferAttribute(edgeRatios, 1));
   geometry.setAttribute('uv', uvAttr);
   geometry.setAttribute('skinIndex', new Uint16BufferAttribute(skinIndices, 4));
   geometry.setAttribute('skinWeight', new Float32BufferAttribute(skinWeights, 4));
@@ -278,7 +482,7 @@ export async function loadPmxCharacter(
     faceOffset += count;
   }
 
-  // 2. Build Compact Relative Morph Targets (ONLY expression morphs we animate -> 16x less VRAM!)
+  // 2. Build Compact Relative Morph Targets
   const morphChannels: CharacterMorphChannels = {
     blink: [],
     happyEye: [],
@@ -314,7 +518,6 @@ export async function loadPmxCharacter(
         continue;
       }
       if (rule.regex.test(morph.name.trim())) {
-        // Keep at most 1 primary morph per bucket so weights don't double-stack
         if (morphChannels[rule.bucket].length === 0) {
           matchedBucket = rule.bucket;
         }
@@ -357,7 +560,6 @@ export async function loadPmxCharacter(
       ? b.parentIndex
       : -1,
   );
-  // Break any accidental cycles in PMX bone parents
   for (let i = 0; i < parents.length; i++) {
     const seen = new Set<number>();
     let cur = i;
@@ -391,13 +593,11 @@ export async function loadPmxCharacter(
     }
   }
 
-  // 4. Build HoYoverse Room-Lit Anime Materials + Texture Cache
+  // 4. Build HoYoverse 2D Anime Cel Materials + Crisp 2D Ink Outline Materials
   const texLoader = new TextureLoader();
   texLoader.setCrossOrigin('anonymous');
   let tgaLoader: TGALoader | null = null;
   const loadedTextures = new Map<string, Texture>();
-  const gradientMap = getAnimeToonRamp();
-
   const texPromises: Promise<void>[] = [];
 
   const loadTex = (
@@ -465,50 +665,96 @@ export async function loadPmxCharacter(
     return tex;
   };
 
-  const materials: MeshToonMaterial[] = [];
+  const animeUniforms: SharedAnime2DUniforms = {
+    uRoomTint: { value: new Vector3(0.98, 0.98, 1.0) },
+    uRimColor: { value: new Vector3(0.45, 0.78, 1.0) },
+    uRimStrength: { value: 0.18 },
+  };
+
+  const celMaterials: MeshBasicMaterial[] = [];
+  const outlineMaterials: MeshBasicMaterial[] = [];
+
   for (let i = 0; i < data.metadata.materialCount; i++) {
     const pm = data.materials[i];
     const opacity = clamp01(pm.diffuse[3]);
     const isDoubleSided = (pm.flag & 0x1) === 1 || opacity < 1;
-    const isEyeOrGem = /目|眼|神之眼|星目|光/.test(pm.name);
-    const isSkinOrFace = /颜|脸|肌|皮肤|眉|口|齿/.test(pm.name);
 
-    const color = new Color().setRGB(
-      clamp01(pm.diffuse[0] * 0.92 + 0.08),
-      clamp01(pm.diffuse[1] * 0.92 + 0.08),
-      clamp01(pm.diffuse[2] * 0.92 + 0.08),
+    const isUnlitEyeOrDecal =
+      /目|眼|白目|星目|眉|睫|口|舌|齿|表情|颜赤|\+/.test(pm.name) ||
+      (pm.toonFlag === 1 && pm.toonIndex === -1);
+    const isFlat2DSkin = !isUnlitEyeOrDecal && /颜|脸|肌|皮肤/.test(pm.name);
+    const materialKind: 0 | 1 | 2 = isUnlitEyeOrDecal ? 2 : isFlat2DSkin ? 1 : 0;
+
+    const baseColor = new Color().setRGB(
+      clamp01(pm.diffuse[0]),
+      clamp01(pm.diffuse[1]),
+      clamp01(pm.diffuse[2]),
       SRGBColorSpace,
     );
 
-    const mat = new MeshToonMaterial({
+    // Optional MatCap sphere texture (.sph multiply / .spa & mc*.png additive)
+    let matcapTex: Texture | null = null;
+    let matcapMode: 0 | 1 | 2 = 0;
+    if (
+      materialKind === 0 &&
+      (pm.envFlag === 1 || pm.envFlag === 2) &&
+      pm.envTextureIndex >= 0 &&
+      pm.envTextureIndex < data.textures.length
+    ) {
+      matcapMode = pm.envFlag as 1 | 2;
+      matcapTex = loadTex(data.textures[pm.envTextureIndex]);
+    }
+
+    const celMat = new MeshBasicMaterial({
       name: pm.name,
-      color,
+      color: baseColor,
       opacity,
       transparent: opacity < 1,
       alphaTest: opacity === 0 ? 1 : 0,
       side: isDoubleSided ? DoubleSide : FrontSide,
-      gradientMap,
     });
+    configureAnime2DCelMaterial(celMat, animeUniforms, {
+      materialKind,
+      matcapTex,
+      matcapMode,
+    });
+
+    // Crisp 2D Ink Outline Material (BackSide)
+    const edgeFlagOn = (pm.flag & 0x10) !== 0 && pm.edgeSize > 0.01 && opacity >= 0.98 && !isUnlitEyeOrDecal;
+    const ec = pm.edgeColor ?? [0, 0, 0, 1];
+    const hasNonBlackEdge = ec[0] + ec[1] + ec[2] > 0.05;
+    const edgeCol = new Color().setRGB(
+      clamp01(ec[0]),
+      clamp01(ec[1]),
+      clamp01(ec[2]),
+      SRGBColorSpace,
+    );
+    // ~1.5px crisp 2D pen line scaled subtly by authored PMX edgeSize
+    const outlineWidth = 0.0021 * Math.min(1.25, Math.max(0.55, pm.edgeSize / 0.55));
+
+    const outlineMat = new MeshBasicMaterial({
+      name: `${pm.name}_outline`,
+      color: new Color(0xffffff),
+      side: BackSide,
+      visible: edgeFlagOn,
+    });
+    if (edgeFlagOn) {
+      configureAnime2DOutlineMaterial(outlineMat, animeUniforms, {
+        thickness: outlineWidth,
+        edgeColor: edgeCol,
+        useCustomEdgeColor: hasNonBlackEdge ? 0.65 : 0.0,
+      });
+    }
 
     if (pm.textureIndex >= 0 && pm.textureIndex < data.textures.length) {
       const group = geometry.groups[i];
       loadTex(data.textures[pm.textureIndex], (readyTex) => {
-        mat.map = readyTex;
-        if (isEyeOrGem) {
-          mat.emissive = new Color(0xffffff);
-          mat.emissiveMap = readyTex;
-          mat.emissiveIntensity = 0.28;
-        } else if (isSkinOrFace) {
-          mat.emissive = new Color(0xffe8dc);
-          mat.emissiveMap = readyTex;
-          mat.emissiveIntensity = 0.08;
-        } else {
-          mat.emissive = new Color(0xd8e6f2);
-          mat.emissiveMap = readyTex;
-          mat.emissiveIntensity = 0.06;
+        celMat.map = readyTex;
+        if (outlineMat.visible) {
+          outlineMat.map = readyTex;
         }
 
-        if (!mat.transparent && group && readyTex.image) {
+        if (!celMat.transparent && group && readyTex.image) {
           const usesAlpha = groupUsesAlphaCutout(
             readyTex.image as HTMLImageElement,
             uvAttr,
@@ -517,32 +763,37 @@ export async function loadPmxCharacter(
             group.count,
           );
           if (usesAlpha) {
-            mat.transparent = true;
-            mat.alphaTest = 0.02;
-            mat.side = DoubleSide;
+            celMat.transparent = true;
+            celMat.alphaTest = 0.02;
+            celMat.side = DoubleSide;
+            // Disable outline on cutout decal/halo overlays so transparent cards never get ink boxes!
+            outlineMat.visible = false;
           }
         }
-        mat.needsUpdate = true;
+        celMat.needsUpdate = true;
+        outlineMat.needsUpdate = true;
       });
     }
 
-    materials.push(mat);
+    celMaterials.push(celMat);
+    outlineMaterials.push(outlineMat);
   }
 
-  // Wait up to 6s for initial diffuse textures so no character mounts with a black outfit
   await Promise.race([
     Promise.allSettled(texPromises),
     new Promise<void>((res) => setTimeout(res, 6000)),
   ]);
   if (signal?.aborted) {
     geometry.dispose();
-    for (const m of materials) m.dispose();
+    for (const m of celMaterials) m.dispose();
+    for (const m of outlineMaterials) m.dispose();
     for (const t of loadedTextures.values()) t.dispose();
     throw new DOMException('Aborted', 'AbortError');
   }
 
-  const mesh = new SkinnedMesh(geometry, materials);
-  mesh.frustumCulled = false; // Foreground skinned pose shifts vertices away from bind origin
+  const group = new Group();
+  const mesh = new SkinnedMesh(geometry, celMaterials);
+  mesh.frustumCulled = false;
 
   for (let i = 0; i < bCount; i++) {
     const pIdx = parents[i];
@@ -556,7 +807,15 @@ export async function loadPmxCharacter(
   const skeleton = new Skeleton(bones);
   mesh.bind(skeleton);
 
-  // 5. Identify Dynamic Hair / Ribbon / Hat / Ear Physics Bones Attached to Head/Neck
+  // Shared-geometry & shared-skeleton 2D Ink Outline SkinnedMesh (zero extra buffer VRAM!)
+  const outlineMesh = new SkinnedMesh(geometry, outlineMaterials);
+  outlineMesh.frustumCulled = false;
+  outlineMesh.bind(skeleton, mesh.bindMatrix);
+
+  group.add(mesh);
+  group.add(outlineMesh);
+
+  // 5. Dynamic Hair / Twin-tails / Hat Ribbons Attached to Head/Neck
   const headIdx = data.bones.findIndex((b) => b.name === '頭');
   const neckIdx = data.bones.findIndex((b) => b.name === '首');
   const dynamicBoneIndices = new Set<number>();
@@ -583,7 +842,7 @@ export async function loadPmxCharacter(
   const hairBones: DynamicHairBone[] = [];
   for (const bi of dynamicBoneIndices) {
     const check = isDescendantOfHeadOrNeck(bi);
-    if (!check.ok || check.depth > 4) continue; // Top 4 links per strand give silky sway with minimal CPU
+    if (!check.ok || check.depth > 4) continue;
     const bone = bones[bi];
     hairBones.push({
       bone,
@@ -598,7 +857,10 @@ export async function loadPmxCharacter(
   const crownY = Math.min(bboxMaxY, headPosY + 3.6);
 
   return {
+    group,
     mesh,
+    outlineMesh,
+    animeUniforms,
     bonesByName,
     morphs: morphChannels,
     hairBones,
@@ -610,7 +872,8 @@ export async function loadPmxCharacter(
     },
     dispose: () => {
       geometry.dispose();
-      for (const m of materials) m.dispose();
+      for (const m of celMaterials) m.dispose();
+      for (const m of outlineMaterials) m.dispose();
       for (const t of loadedTextures.values()) t.dispose();
     },
   };
