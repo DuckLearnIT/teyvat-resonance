@@ -1,46 +1,79 @@
 import { useEffect, useState } from "react";
 import {
   furinaVoiceDirector,
-  type ActiveVoiceSubtitle,
+  type ActiveVoicePlayback,
 } from "../player/furinaVoiceDirector";
 import { useAppStore } from "../store/useAppStore";
 
+const ANIME_SUBTITLE_SHADOW = [
+  "-1.5px -1.5px 0 #04080c",
+  "1.5px -1.5px 0 #04080c",
+  "-1.5px 1.5px 0 #04080c",
+  "1.5px 1.5px 0 #04080c",
+  "0 -1.8px 0 #04080c",
+  "0 1.8px 0 #04080c",
+  "-1.8px 0 0 #04080c",
+  "1.8px 0 0 #04080c",
+  "0 3px 10px rgba(0, 0, 0, 0.9)",
+].join(", ");
+
 /**
- * Compact, anime-style Vietnamese subtitle pill for Furina's Japanese voice lines.
+ * Frameless, cinema-grade anime subtitle synced phrase-by-phrase to Furina's Japanese voice.
  */
 export function FurinaSubtitleBar() {
   const companionId = useAppStore((s) => s.settings.companionId ?? "furina");
-  const [sub, setSub] = useState<ActiveVoiceSubtitle | null>(
-    () => furinaVoiceDirector.currentSubtitle,
+  const [playback, setPlayback] = useState<ActiveVoicePlayback | null>(
+    () => furinaVoiceDirector.currentPlayback,
   );
+  const [cueText, setCueText] = useState<string>("");
 
   useEffect(() => {
-    return furinaVoiceDirector.subscribe(setSub);
+    return furinaVoiceDirector.subscribe((next) => {
+      setPlayback(next);
+      if (!next) setCueText("");
+    });
   }, []);
 
-  if (!sub || companionId !== "furina") return null;
+  useEffect(() => {
+    if (!playback || companionId !== "furina") {
+      setCueText("");
+      return;
+    }
+
+    let rafId = 0;
+    const syncCue = () => {
+      const t = furinaVoiceDirector.getPlaybackSeconds();
+      const cues = playback.line.cues;
+      let nextText = "";
+      if (cues.length > 0 && t >= cues[0].start && t <= cues[cues.length - 1].end + 0.15) {
+        for (let i = cues.length - 1; i >= 0; i--) {
+          if (t >= cues[i].start) {
+            nextText = cues[i].text;
+            break;
+          }
+        }
+      }
+      setCueText((prev) => (prev === nextText ? prev : nextText));
+      rafId = requestAnimationFrame(syncCue);
+    };
+    syncCue();
+
+    return () => cancelAnimationFrame(rafId);
+  }, [playback, companionId]);
+
+  if (!playback || companionId !== "furina" || !cueText) return null;
 
   return (
-    <div className="pointer-events-none fixed bottom-6 left-1/2 z-30 flex w-[92vw] max-w-[540px] -translate-x-1/2 justify-center px-3">
-      <div className="flex items-center gap-2.5 rounded-2xl border border-[#72c6ff]/30 bg-[#071118]/86 px-3.5 py-2 shadow-[0_8px_28px_rgba(0,0,0,0.65)] backdrop-blur-md">
-        {/* Tiny Hydro Voice Equalizer */}
-        <span className="flex h-3.5 shrink-0 items-center gap-[2px]" aria-hidden="true">
-          <span className="h-2 w-[2.5px] animate-pulse rounded-full bg-[#68c3ff]" />
-          <span
-            className="h-3.5 w-[2.5px] animate-pulse rounded-full bg-[#9ad9ff]"
-            style={{ animationDelay: "120ms" }}
-          />
-          <span
-            className="h-2.5 w-[2.5px] animate-pulse rounded-full bg-[#68c3ff]"
-            style={{ animationDelay: "240ms" }}
-          />
-        </span>
-
-        <p className="text-center text-[11.8px] font-medium leading-relaxed tracking-[0.01em] text-[#ebf6fc] sm:text-[12.5px]">
-          <span className="mr-1.5 font-extrabold text-[#79c8ff]">Furina:</span>
-          <span>“{sub.vi}”</span>
-        </p>
-      </div>
+    <div
+      data-anime-subtitle="furina"
+      className="pointer-events-none fixed bottom-7 left-1/2 z-30 w-[92vw] max-w-[760px] -translate-x-1/2 px-4 text-center select-none"
+    >
+      <p
+        style={{ textShadow: ANIME_SUBTITLE_SHADOW }}
+        className="text-[14.5px] font-semibold leading-snug tracking-[0.015em] text-[#f8fcff] sm:text-[16px]"
+      >
+        {cueText}
+      </p>
     </div>
   );
 }

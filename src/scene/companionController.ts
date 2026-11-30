@@ -656,7 +656,6 @@ export class CompanionController {
       nowSec,
       dt,
       tvOn,
-      tvBooted,
       isPlaying,
       currentTrack,
       moodAccentHex,
@@ -694,42 +693,39 @@ export class CompanionController {
     this.shoulderHitMesh.scale.setScalar(clampedScale);
     this.ahogeHitMesh.scale.setScalar(clampedScale);
 
-    // 1. True-Gamma Calibrated Dark-Room 2D Cel Palette (matches #16262f ZZZ room luminance!)
-    // Perceptual gamma curve on user brightness slider (1.0 = exact room match)
-    const userGammaScale = Math.pow(MathUtils.clamp(brightness || 1, 0.45, 1.65), 1.85);
-    const bootDim = tvBooted ? 1.0 : 0.82;
-    const lumMul = userGammaScale * bootDim;
+    // 1. Update Cozy Dark-Room 2D Anime Cel Palette & Live CRT Phosphor Rim (restored crisp contrast!)
+    const lumMul = MathUtils.clamp(brightness || 1, 0.45, 1.65);
 
     this.tmpColor.set(moodAccentHex || '#5ab8ff');
     const u = char.animeUniforms;
     if (!tvOn) {
-      // TV powered off: deep midnight bedroom darkness (~0.24-0.34 sRGB)
-      u.uNightShadow.value.set(0.045 * userGammaScale, 0.062 * userGammaScale, 0.092 * userGammaScale);
-      u.uNightLit.value.set(0.085 * userGammaScale, 0.115 * userGammaScale, 0.160 * userGammaScale);
-      u.uFaceTint.value.set(0.105 * userGammaScale, 0.132 * userGammaScale, 0.180 * userGammaScale);
+      // TV switched off: deep midnight moonlight 2D anime palette (zero CRT rim)
+      u.uNightShadow.value.set(0.28 * lumMul, 0.33 * lumMul, 0.44 * lumMul);
+      u.uNightLit.value.set(0.40 * lumMul, 0.46 * lumMul, 0.58 * lumMul);
+      u.uFaceTint.value.set(0.44 * lumMul, 0.49 * lumMul, 0.60 * lumMul);
       u.uRimStrength.value = 0.0;
-      u.uOutlineDim.value = 0.20 * userGammaScale;
+      u.uOutlineDim.value = Math.min(0.95, 0.45 * lumMul);
     } else {
-      // Cozy dark room lit by CRT TV: ~0.40 sRGB cel shadow / ~0.56 sRGB CRT-lit plane
+      // Dark room lit by CRT TV: moody midnight-indigo cel shadow + crisp CRT-lit 2D plane + phosphor rim!
       u.uNightShadow.value.set(
-        (0.105 + this.tmpColor.r * 0.025) * lumMul,
-        (0.142 + this.tmpColor.g * 0.025) * lumMul,
-        (0.195 + this.tmpColor.b * 0.030) * lumMul,
+        (0.40 + this.tmpColor.r * 0.05) * lumMul,
+        (0.47 + this.tmpColor.g * 0.05) * lumMul,
+        (0.61 + this.tmpColor.b * 0.06) * lumMul,
       );
       u.uNightLit.value.set(
-        (0.215 + this.tmpColor.r * 0.065) * lumMul,
-        (0.265 + this.tmpColor.g * 0.065) * lumMul,
-        (0.325 + this.tmpColor.b * 0.065) * lumMul,
+        (0.63 + this.tmpColor.r * 0.12) * lumMul,
+        (0.68 + this.tmpColor.g * 0.12) * lumMul,
+        (0.78 + this.tmpColor.b * 0.11) * lumMul,
       );
       u.uFaceTint.value.set(
-        (0.250 + this.tmpColor.r * 0.050) * lumMul,
-        (0.280 + this.tmpColor.g * 0.048) * lumMul,
-        (0.335 + this.tmpColor.b * 0.052) * lumMul,
+        (0.71 + this.tmpColor.r * 0.08) * lumMul,
+        (0.74 + this.tmpColor.g * 0.07) * lumMul,
+        (0.82 + this.tmpColor.b * 0.08) * lumMul,
       );
       u.uRimColor.value.set(this.tmpColor.r, this.tmpColor.g, this.tmpColor.b);
-      const pulse = isPlaying ? 0.16 + Math.sin(nowSec * 4.4) * 0.035 : 0.11;
-      u.uRimStrength.value = pulse * bootDim;
-      u.uOutlineDim.value = Math.min(0.85, 0.30 * lumMul);
+      const pulse = isPlaying ? 0.36 + Math.sin(nowSec * 4.4) * 0.06 : 0.26;
+      u.uRimStrength.value = pulse;
+      u.uOutlineDim.value = Math.min(0.95, 0.66 * lumMul);
     }
 
     const seatCfg = SEAT_CONFIG[this.activeSeat] ?? SEAT_CONFIG.center;

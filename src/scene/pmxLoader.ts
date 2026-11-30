@@ -296,14 +296,11 @@ ${hasMatcap ? 'uniform sampler2D uAnimeMatcap;' : ''}`,
 if ( !gl_FrontFacing ) N = -N;
 
 vec3 base2d = diffuseColor.rgb;
-// Harmonize vivid anime saturation with the room's smoky midnight ZZZ palette
-float baseLuma = dot( base2d, vec3( 0.299, 0.587, 0.114 ) );
-base2d = mix( vec3( baseLuma ), base2d, 0.86 );
 vec3 animeCol = base2d;
 
 if ( uMatKind < 0.5 ) {
   // 2D Anime Dark-Room Hair / Hat / Outfit:
-  // Razor-sharp 2-tone flat cel split between moody midnight-room shadow and CRT-lit plane
+  // Razor-sharp 2-tone flat cel split between moody midnight-room shadow (~42%) and CRT-lit plane (~58%)
   vec3 keyDir = normalize( vec3( 0.28, 0.62, 0.42 ) );
   float ndl = dot( N, keyDir );
   float celStep = smoothstep( -0.05, 0.01, ndl );
@@ -318,37 +315,36 @@ if ( uMatKind < 0.5 ) {
         ? `{
     vec2 mUv = vec2( N.x * 0.5 + 0.5, 0.5 - N.y * 0.5 );
     vec3 mc = texture2D( uAnimeMatcap, mUv ).rgb;
-    animeCol = animeCol + mc * 0.045;
+    animeCol = min( vec3( 0.95 ), animeCol + mc * 0.09 );
   }`
         : `{
     vec2 mUv = vec2( N.x * 0.5 + 0.5, 0.5 - N.y * 0.5 );
     vec3 mc = texture2D( uAnimeMatcap, mUv ).rgb;
-    animeCol = mix( animeCol, animeCol * mc, 0.35 );
+    animeCol = mix( animeCol, animeCol * mc, 0.40 );
   }`
       : ''
   }
 
   // Razor-crisp 2D CRT Phosphor Rim Band along hair, hat & shoulder silhouette facing the TV
-  float tvRim = smoothstep( 0.66, 0.72, 1.0 - abs( N.z ) ) * smoothstep( -0.20, 0.35, N.y - N.z * 0.45 );
+  float tvRim = smoothstep( 0.65, 0.71, 1.0 - abs( N.z ) ) * smoothstep( -0.20, 0.35, N.y - N.z * 0.45 );
   animeCol += uRimColor * ( tvRim * uRimStrength * ( 0.45 + 0.55 * base2d.b ) );
 } else if ( uMatKind < 1.5 ) {
   // 2D Anime Night-Room Face & Skin:
-  // 100% flat 2D cel art (zero 3D nose/eye-socket polygon shadows!), matched to dark-room gamma
-  vec3 skinDark = base2d * ( uFaceTint * vec3( 0.90, 0.89, 0.94 ) );
+  // 100% flat 2D cel art (zero 3D nose/eye-socket polygon shadows!), graded to cozy dark-room key
+  vec3 skinDark = base2d * ( uFaceTint * vec3( 0.92, 0.90, 0.95 ) );
   vec3 skinLit = base2d * uFaceTint;
   float flatFace = smoothstep( -0.55, 0.15, N.y );
   animeCol = mix( skinDark, skinLit, flatFace );
 
   // Delicate 2px CRT glow rim along cheek/jaw profile edge when turning back
-  float cheekRim = smoothstep( 0.73, 0.79, 1.0 - abs( N.z ) ) * smoothstep( -0.15, 0.35, -N.z );
-  animeCol += uRimColor * ( cheekRim * uRimStrength * 0.32 );
+  float cheekRim = smoothstep( 0.72, 0.78, 1.0 - abs( N.z ) ) * smoothstep( -0.15, 0.35, -N.z );
+  animeCol += uRimColor * ( cheekRim * uRimStrength * 0.38 );
 } else {
-  // Eyes, irises & star highlights keep a soft anime night-sparkle clarity without over-glowing
-  animeCol = base2d * mix( uFaceTint, vec3( 0.55, 0.58, 0.64 ), 0.38 );
+  // Eyes, irises & star highlights keep a soft anime night-sparkle clarity
+  animeCol = base2d * mix( uFaceTint, vec3( 0.92, 0.94, 0.98 ), 0.45 );
 }
 
-// Subtle smoky room floor lift so deep darks match the ZZZ background (#142228)
-vec3 outgoingLight = animeCol + vec3( 0.006, 0.011, 0.014 );`,
+vec3 outgoingLight = animeCol;`,
       );
   };
 }
@@ -707,12 +703,12 @@ export async function loadPmxCharacter(
   };
 
   const animeUniforms: SharedAnime2DUniforms = {
-    uNightShadow: { value: new Vector3(0.11, 0.15, 0.20) },
-    uNightLit: { value: new Vector3(0.24, 0.29, 0.35) },
-    uFaceTint: { value: new Vector3(0.27, 0.30, 0.36) },
-    uRimColor: { value: new Vector3(0.35, 0.65, 0.90) },
-    uRimStrength: { value: 0.16 },
-    uOutlineDim: { value: 0.32 },
+    uNightShadow: { value: new Vector3(0.46, 0.54, 0.68) },
+    uNightLit: { value: new Vector3(0.72, 0.78, 0.87) },
+    uFaceTint: { value: new Vector3(0.76, 0.79, 0.86) },
+    uRimColor: { value: new Vector3(0.42, 0.76, 0.98) },
+    uRimStrength: { value: 0.32 },
+    uOutlineDim: { value: 0.72 },
   };
 
   const celMaterials: MeshBasicMaterial[] = [];

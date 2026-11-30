@@ -7,14 +7,12 @@ import {
 } from "../data/furinaVoicelines";
 import type { Track } from "../types/music";
 
-export interface ActiveVoiceSubtitle {
-  id: string;
-  ja: string;
-  vi: string;
+export interface ActiveVoicePlayback {
+  line: FurinaVoiceline;
   startedAtMs: number;
 }
 
-type SubtitleListener = (sub: ActiveVoiceSubtitle | null) => void;
+type PlaybackListener = (active: ActiveVoicePlayback | null) => void;
 
 const TOUCH_COOLDOWN_MS = 16_500;
 const STATE_COOLDOWN_MS = 22_000;
@@ -32,8 +30,8 @@ class FurinaVoiceDirector {
   private timeDomainBuf: Uint8Array<ArrayBuffer> | null = null;
   private sourceConnected = false;
 
-  private activeSubtitle: ActiveVoiceSubtitle | null = null;
-  private listeners = new Set<SubtitleListener>();
+  private activePlayback: ActiveVoicePlayback | null = null;
+  private listeners = new Set<PlaybackListener>();
   private fallbackTimer = 0;
 
   private voiceEnabled = true;
@@ -52,16 +50,16 @@ class FurinaVoiceDirector {
   private blurredSinceMs: number | null = null;
   private smoothedMouth = 0;
 
-  subscribe(fn: SubtitleListener): () => void {
+  subscribe(fn: PlaybackListener): () => void {
     this.listeners.add(fn);
-    fn(this.activeSubtitle);
+    fn(this.activePlayback);
     return () => {
       this.listeners.delete(fn);
     };
   }
 
-  get currentSubtitle(): ActiveVoiceSubtitle | null {
-    return this.activeSubtitle;
+  get currentPlayback(): ActiveVoicePlayback | null {
+    return this.activePlayback;
   }
 
   get enabled(): boolean {
@@ -69,7 +67,22 @@ class FurinaVoiceDirector {
   }
 
   get isSpeaking(): boolean {
-    return Boolean(this.audio && !this.audio.paused && !this.audio.ended) || this.activeSubtitle !== null;
+    return (
+      Boolean(this.audio && !this.audio.paused && !this.audio.ended) ||
+      this.activePlayback !== null
+    );
+  }
+
+  /**
+   * Exact elapsed voice playback time in seconds (reads HTMLAudioElement.currentTime directly,
+   * or wall-clock fallback if browser muted autoplay).
+   */
+  getPlaybackSeconds(): number {
+    if (!this.activePlayback) return 0;
+    if (this.audio && !this.audio.paused && !this.audio.ended && this.audio.currentTime > 0) {
+      return this.audio.currentTime;
+    }
+    return Math.max(0, (performance.now() - this.activePlayback.startedAtMs) / 1000);
   }
 
   configure(opts: { enabled: boolean; volume: number; globalMuted: boolean }) {
@@ -97,8 +110,8 @@ class FurinaVoiceDirector {
       const el = new Audio();
       el.preload = "auto";
       el.crossOrigin = "anonymous";
-      el.addEventListener("ended", () => this.clearSubtitle());
-      el.addEventListener("error", () => this.clearSubtitle());
+      el.addEventListener("ended", () => this.clearPlayback());
+      el.addEventListener("error", () => this.clearPlayback());
       this.audio = el;
     }
 
@@ -120,10 +133,10 @@ class FurinaVoiceDirector {
           this.analyser.connect(this.gainNode);
           this.gainNode.connect(this.audioCtx.destination);
           this.sourceConnected = true;
-          this.audio.volume = 1; // GainNode controls output level
+          this.audio.volume = 1;
         }
       } catch {
-        // Fallback to direct HTMLAudioElement playback if WebAudio fails
+        // Fallback to direct HTMLAudioElement playback
       }
     }
 
@@ -134,17 +147,17 @@ class FurinaVoiceDirector {
     return this.audio;
   }
 
-  private setSubtitle(sub: ActiveVoiceSubtitle | null) {
-    this.activeSubtitle = sub;
+  private setPlayback(next: ActiveVoicePlayback | null) {
+    this.activePlayback = next;
     for (const fn of this.listeners) {
-      fn(sub);
+      fn(next);
     }
   }
 
-  private clearSubtitle() {
+  private clearPlayback() {
     window.clearTimeout(this.fallbackTimer);
-    if (this.activeSubtitle !== null) {
-      this.setSubtitle(null);
+    if (this.activePlayback !== null) {
+      this.setPlayback(null);
     }
   }
 
@@ -155,7 +168,7 @@ class FurinaVoiceDirector {
       this.audio.currentTime = 0;
     }
     this.smoothedMouth = 0;
-    this.clearSubtitle();
+    this.clearPlayback();
   }
 
   /**
@@ -173,12 +186,13 @@ class FurinaVoiceDirector {
         sumSq += norm * norm;
       }
       const rms = Math.sqrt(sumSq / this.timeDomainBuf.length);
-      // Gate breath floor (~0.014) and map voice formants cleanly into 0..0.92 mouth morph
       target = rms > 0.014 ? Math.min(0.92, (rms - 0.014) * 5.6) : 0;
-    } else if (this.activeSubtitle !== null) {
-      // Graceful procedural syllable cadence if browser muted autoplay or suspended AudioContext
-      target =
-        Math.max(0, Math.sin(nowSec * 15.5) * 0.42 + Math.sin(nowSec * 23.0) * 0.24) * 0.85;
+    } else if (this.activePlayback !== null) {
+      const t = this.getPlaybackSeconds();
+      const inCue = this.activePlayback.line.cues.some((c) => t >= c.start && t <= c.end);
+      target = inCue
+        ? Math.max(0, Math.sin(nowSec * 15.5) * 0.42 + Math.sin(nowSec * 23.0) * 0.24) * 0.85
+        : 0;
     }
 
     const rate = target > this.smoothedMouth ? 26 : 16;
@@ -204,16 +218,11 @@ class FurinaVoiceDirector {
 
     window.clearTimeout(this.fallbackTimer);
     const el = this.ensureAudioGraph();
-    const sub: ActiveVoiceSubtitle = {
-      id: line.id,
-      ja: line.ja,
-      vi: line.vi,
-      startedAtMs: now,
-    };
-    this.setSubtitle(sub);
+    this.setPlayback({ line, startedAtMs: now });
 
+    const exactTimeoutMs = Math.round((line.durationSec + 0.35) * 1000);
     if (!el) {
-      this.fallbackTimer = window.setTimeout(() => this.clearSubtitle(), 5200);
+      this.fallbackTimer = window.setTimeout(() => this.clearPlayback(), exactTimeoutMs);
       return true;
     }
 
@@ -225,12 +234,10 @@ class FurinaVoiceDirector {
     const playPromise = el.play();
     if (playPromise) {
       playPromise.catch(() => {
-        // Keep subtitle readable for ~4.8s even if browser blocked audio before first gesture
-        this.fallbackTimer = window.setTimeout(() => this.clearSubtitle(), 4800);
+        this.fallbackTimer = window.setTimeout(() => this.clearPlayback(), exactTimeoutMs);
       });
     }
-    // Safety max duration guard (13s)
-    this.fallbackTimer = window.setTimeout(() => this.clearSubtitle(), 13_000);
+    this.fallbackTimer = window.setTimeout(() => this.clearPlayback(), exactTimeoutMs + 800);
     return true;
   }
 
@@ -258,7 +265,6 @@ class FurinaVoiceDirector {
     const now = performance.now();
     this.greetedThisSession = true;
 
-    // 1. Instant Forgive while pouting ALWAYS responds warmly (with 18s anti-loop guard)
     if (kind === "forgive") {
       const lastForgive = this.lastCategoryMs.get("forgive") ?? -60_000;
       if (now - lastForgive < 18_000) return false;
@@ -270,16 +276,11 @@ class FurinaVoiceDirector {
       return false;
     }
 
-    // Never cut off Furina mid-sentence during casual clicks/strokes!
     if (this.isSpeaking) return false;
 
     this.sessionTouchCount += 1;
-
-    // 2. Explicit UI button clicks in the Wifey Panel get a slightly shorter 8s cooldown
-    //    so testing buttons feels responsive without spamming on rapid mash!
     const effectiveTouchCooldown = opts?.explicitButton ? 8_500 : TOUCH_COOLDOWN_MS;
 
-    // Ahoge & Pout have their own category check so first poke works naturally
     if (kind === "ahoge" || kind === "pout") {
       const lastCat = this.lastCategoryMs.get(kind) ?? -60_000;
       const minGap = opts?.explicitButton ? 8_500 : 19_000;
@@ -296,7 +297,6 @@ class FurinaVoiceDirector {
       return false;
     }
 
-    // 3. Special Milestone Confession after 4+ affectionate pets in the session!
     if (
       (kind === "pat" || kind === "caress") &&
       this.sessionTouchCount >= 4 &&
@@ -347,7 +347,6 @@ class FurinaVoiceDirector {
       return line ? this.playLine(line, false) : false;
     }
 
-    // Signature Song: La vaguelette!
     if (track.title.toLowerCase().includes("vaguelette")) {
       const lastVag = this.lastCategoryMs.get("song_vaguelette") ?? -300_000;
       if (now - lastVag < 150_000) return false;
@@ -363,7 +362,6 @@ class FurinaVoiceDirector {
       return false;
     }
 
-    // Contextual track matching with natural probability so playlist browsing never spams!
     let chosenCat: FurinaVoiceCategory | null = null;
     if (track.region.toLowerCase().includes("fontaine") && Math.random() < 0.68) {
       chosenCat = "song_fontaine";
