@@ -1,4 +1,4 @@
-export type GameId = 'genshin' | 'hsr' | 'minecraft';
+export type GameId = 'genshin' | 'hsr' | 'hi3' | 'minecraft';
 
 export type GameFilter = 'all' | GameId;
 

@@ -359,8 +359,8 @@ export function generateAutoMixes(
   const instMix: GeneratedPlaylist = {
     ...instMixRaw,
     id: 'pl-auto-instrumental',
-    title: 'Không Lời Chuyên Sâu (Genshin • HSR • Minecraft)',
-    subtitle: 'Nhạc giao hưởng, piano C418 & nhạc cụ mộc giúp tập trung hoặc thư giãn sâu',
+    title: 'Không Lời Chuyên Sâu (Genshin • HSR • HI3 • Minecraft)',
+    subtitle: 'Nhạc giao hưởng HOYO-MiX, piano C418 & nhạc cụ mộc giúp tập trung sâu',
     kind: 'instrumental_focus',
   };
 

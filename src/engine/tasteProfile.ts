@@ -70,6 +70,7 @@ export function createDefaultTasteProfile(): UserTasteProfile {
     gameAffinity: {
       genshin: 0,
       hsr: 0,
+      hi3: 0,
       minecraft: 0,
     },
     vocalTypeAffinity: {
@@ -160,7 +161,7 @@ function applySingleEventToDraft(
   // Update categorical affinities
   addAffinity(profile.regionAffinity, track.region, decayedWeight * 0.85);
   const gId = track.game ?? 'genshin';
-  const gMap = profile.gameAffinity ?? { genshin: 0, hsr: 0, minecraft: 0 };
+  const gMap = profile.gameAffinity ?? { genshin: 0, hsr: 0, hi3: 0, minecraft: 0 };
   gMap[gId] = Math.max(-10, Math.min(20, (gMap[gId] ?? 0) + decayedWeight * 0.7));
   profile.gameAffinity = gMap;
   profile.vocalTypeAffinity[track.vocalType] = Math.max(
@@ -248,6 +249,7 @@ export function applyEventIncremental(
     gameAffinity: {
       genshin: 0,
       hsr: 0,
+      hi3: 0,
       minecraft: 0,
       ...(prevProfile.gameAffinity ?? {}),
     },

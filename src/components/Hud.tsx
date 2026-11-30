@@ -245,7 +245,7 @@ export function Hud({
       >
         {!tvBooted
           ? "OSPRODAndroid1.6.0_R7177857_S7177857_D7177857"
-          : "GENSHIN • STAR RAIL • MINECRAFT • 2,798 VHS"}
+          : "GENSHIN • STAR RAIL • HONKAI 3RD • MINECRAFT • 3,284 VHS"}
       </p>
     </div>
   );

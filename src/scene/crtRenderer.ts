@@ -260,7 +260,7 @@ export class CrtScreenController {
     const tabs: Array<[TvChannel, string, number, string]> = [
       ["mood", "CH-01 MOOD", 114, "Mở màn hình Chọn Mood & Game (CH-01)"],
       ["player", "CH-02 XEM BĂNG", 132, "Mở màn hình Đang Phát (CH-02)"],
-      ["library", "CH-03 KHO BĂNG", 130, "Mở Kho Băng 2.798 bài: Genshin, Star Rail & Minecraft (CH-03)"],
+      ["library", "CH-03 KHO BĂNG", 130, "Mở Kho Băng 3.284 bài: Genshin, Star Rail, Honkai 3rd & Minecraft (CH-03)"],
       ["dna", "CH-04 AI DNA", 112, "Mở Thuật toán học gu Taste DNA (CH-04)"],
       ["companion", compNavLabel, 142, "Chọn Nhân vật ngồi cùng bạn trong lòng (POV Companion)"],
     ];
@@ -384,33 +384,35 @@ export class CrtScreenController {
     const { activeMood, vocalFilter, energyOffset, discoveryDial } = st.settings;
     const gameFilter: GameFilter = st.settings.gameFilter ?? "all";
 
-    // Count tracks per game for the 4-pill Universe Bar
+    // Count tracks per game for the 5-pill Universe Bar
     let cntGen = 0;
     let cntHsr = 0;
+    let cntHi3 = 0;
     let cntMc = 0;
     for (const t of st.tracks) {
       const g = t.game ?? "genshin";
       if (g === "hsr") cntHsr++;
+      else if (g === "hi3") cntHi3++;
       else if (g === "minecraft") cntMc++;
       else cntGen++;
     }
 
     c.textAlign = "left";
     c.textBaseline = "middle";
-    c.font = `800 11px ${FONT_UI}`;
+    c.font = `800 9.5px ${FONT_UI}`;
     c.fillStyle = "#9cb6c3";
     c.fillText("VŨ TRỤ:", 670, 269);
 
-    const gamePills: Array<[GameFilter, string, string]> = [
-      ["all", `★ Tất cả (${st.tracks.length})`, "#d6a44a"],
-      ["genshin", `✦ Genshin (${cntGen})`, "#56B4F5"],
-      ["hsr", `❖ Star Rail (${cntHsr})`, "#E8B858"],
-      ["minecraft", `▣ Minecraft (${cntMc})`, "#6BD867"],
+    const gamePills: Array<[GameFilter, string, string, number]> = [
+      ["all", `★ Tất cả (${st.tracks.length})`, "#d6a44a", 114],
+      ["genshin", `✦ Genshin (${cntGen})`, "#56B4F5", 122],
+      ["hsr", `❖ Star Rail (${cntHsr})`, "#E8B858", 122],
+      ["hi3", `✿ Honkai 3rd (${cntHi3})`, "#F26B9E", 130],
+      ["minecraft", `▣ Minecraft (${cntMc})`, "#6BD867", 106],
     ];
 
-    let gxPill = 724;
-    for (const [gf, lbl, accent] of gamePills) {
-      const pw = gf === "all" ? 144 : gf === "genshin" ? 150 : gf === "hsr" ? 150 : 134;
+    let gxPill = 716;
+    for (const [gf, lbl, accent, pw] of gamePills) {
       const active = gameFilter === gf;
       const hot = this.isHot(`gf-${gf}`);
       fillRR(
@@ -424,13 +426,13 @@ export class CrtScreenController {
       );
       this.strokeHotRR(c, gxPill, 256, pw, 25, 6, hot && !active, accent, 1.5);
       c.textAlign = "center";
-      c.font = `700 10.5px ${FONT_UI}`;
+      c.font = `700 9.5px ${FONT_UI}`;
       c.fillStyle = active ? "#0d1a22" : hot ? "#eef6fa" : "#b9ced8";
       c.fillText(lbl, gxPill + pw / 2, 269);
       this.addHit(`gf-${gf}`, gxPill, 256, pw, 25, `Chọn nhạc: ${lbl}`, () =>
         st.setGameFilter(gf),
       );
-      gxPill += pw + 8;
+      gxPill += pw + 4;
     }
 
     // 2x4 Mood Grid
@@ -1131,7 +1133,7 @@ export class CrtScreenController {
       c.fillText(
         this.clipText(
           c,
-          st.libraryQuery ? `Tìm: ${st.libraryQuery}` : "Tìm bài, Sweden, Wildfire, C418...",
+          st.libraryQuery ? `Tìm: ${st.libraryQuery}` : "Tìm Moon Halo, Rubia, Wildfire, Sweden...",
           268,
         ),
         680,
@@ -1142,11 +1144,12 @@ export class CrtScreenController {
       );
 
       // Game Universe Cycler Pill
-      const gameOrder: GameFilter[] = ["all", "genshin", "hsr", "minecraft"];
+      const gameOrder: GameFilter[] = ["all", "genshin", "hsr", "hi3", "minecraft"];
       const gameLabels: Record<GameFilter, string> = {
         all: "Game: Tất cả",
         genshin: "✦ Genshin",
         hsr: "❖ Star Rail",
+        hi3: "✿ Honkai 3rd",
         minecraft: "▣ Minecraft",
       };
       const gHot = this.isHot("lib-game");
@@ -1160,7 +1163,7 @@ export class CrtScreenController {
       c.font = `700 10.5px ${FONT_UI}`;
       c.fillStyle = gAccent;
       c.fillText(gameLabels[this.libraryGame], 1024, 308.5);
-      this.addHit("lib-game", 964, 294, 120, 28, "Đổi lọc Game (Genshin / HSR / Minecraft)", () => {
+      this.addHit("lib-game", 964, 294, 120, 28, "Đổi lọc Game (Genshin / HSR / HI3 / Minecraft)", () => {
         this.libraryGame =
           gameOrder[(gameOrder.indexOf(this.libraryGame) + 1) % gameOrder.length];
         this.libraryRegionIdx = 0;

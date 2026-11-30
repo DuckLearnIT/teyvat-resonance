@@ -247,6 +247,13 @@ export const REGION_ACCENT_COLORS: Record<string, string> = {
   Amphoreus: '#F29B58',
   Planarcadia: '#A78BFF',
   'Star Rail Special': '#E8B858',
+  // Honkai Impact 3rd Arcs
+  'HI3 Animated Shorts': '#FF6B8B',
+  'Elysian Realm': '#F299D4',
+  'Moon & Finality': '#7BA7FF',
+  'APHO (St. Fountain)': '#6BE0D6',
+  'HI3 Part 2 (Mars)': '#FFB56B',
+  'Hyperion & Schicksal': '#B088FF',
   // Minecraft Biomes & Dimensions
   'Minecraft Overworld': '#6BD867',
   'Minecraft Caves & Trial': '#52C4B8',

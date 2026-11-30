@@ -20,6 +20,13 @@ export const GAME_META: Record<
     cassetteBrand: 'HOYO-MiX • ASTRAL EXPRESS VHS',
     accentHex: '#E8B858',
   },
+  hi3: {
+    id: 'hi3',
+    label: 'Honkai Impact 3rd',
+    shortLabel: 'Honkai 3rd',
+    cassetteBrand: 'HOYO-MiX • HYPERION HI3 VHS',
+    accentHex: '#F26B9E',
+  },
   minecraft: {
     id: 'minecraft',
     label: 'Minecraft',

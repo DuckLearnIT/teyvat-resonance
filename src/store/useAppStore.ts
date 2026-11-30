@@ -477,16 +477,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().refreshMoodPreview();
     get().refreshAutoMixes();
     const osdMap: Record<GameFilter, string> = {
-      all: 'VŨ TRỤ: TẤT CẢ (GENSHIN • HSR • MINECRAFT)',
+      all: 'VŨ TRỤ: TẤT CẢ (GENSHIN • HSR • HI3 • MINECRAFT)',
       genshin: 'VŨ TRỤ: GENSHIN IMPACT',
       hsr: 'VŨ TRỤ: HONKAI: STAR RAIL',
+      hi3: 'VŨ TRỤ: HONKAI IMPACT 3RD',
       minecraft: 'VŨ TRỤ: MINECRAFT',
     };
     get().showOsd(osdMap[gameFilter]);
   },
 
   cycleGameFilter: () => {
-    const order: GameFilter[] = ['all', 'genshin', 'hsr', 'minecraft'];
+    const order: GameFilter[] = ['all', 'genshin', 'hsr', 'hi3', 'minecraft'];
     const cur = get().settings.gameFilter ?? 'all';
     const next = order[(order.indexOf(cur) + 1) % order.length];
     get().setGameFilter(next);

@@ -653,7 +653,7 @@ export class RoomEngine {
           isMoodMixBox: false,
           track: null,
           title: `Băng OST #${i + 1}`,
-          subtitle: "Đang nạp kho băng Genshin • Star Rail • Minecraft...",
+          subtitle: "Đang nạp kho băng Genshin • HSR • HI3 • Minecraft...",
           badge: "VHS HI-FI",
           accent: "#49A5E8",
           vocalLabel: "VHS HI-FI",

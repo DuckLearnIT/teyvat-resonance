@@ -1,7 +1,7 @@
 {
-  "elapsedSec": 49.79,
-  "totalTracks": 2798,
-  "totalAlbums": 101,
+  "elapsedSec": 58.02,
+  "totalTracks": 3284,
+  "totalAlbums": 132,
   "byGame": {
     "genshin": {
       "total": 1989,
@@ -20,8 +20,14 @@
       "playable": 111,
       "vocal": 0,
       "instrumental": 111
+    },
+    "hi3": {
+      "total": 486,
+      "playable": 486,
+      "vocal": 38,
+      "instrumental": 448
     }
   },
-  "catalogBytes": 2934789,
-  "albumsBytes": 45654
+  "catalogBytes": 3386209,
+  "albumsBytes": 58736
 }
