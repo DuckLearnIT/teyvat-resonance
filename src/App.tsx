@@ -132,7 +132,7 @@ export function App() {
   }, [handlePower]);
 
   const handleCompanionAction = useCallback(
-    (kind: "pat" | "caress" | "ahoge" | "pout") => {
+    (kind: "pat" | "caress" | "wink" | "ahoge" | "pout") => {
       engine.current?.triggerCompanionAction(kind);
     },
     [],

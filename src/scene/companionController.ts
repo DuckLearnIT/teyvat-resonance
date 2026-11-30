@@ -14,6 +14,7 @@ import {
 import { COMPANION_MAP, type CompanionSpec } from '../data/companions';
 import { furinaVoiceDirector } from '../player/furinaVoiceDirector';
 import type { CompanionId, CompanionPosture, CompanionSeat, Track } from '../types/music';
+import { CompanionHandAnimator, type HandGestureId } from './companionGestures';
 import { P } from './frame';
 import { loadPmxCharacter, type LoadedPmxCharacter } from './pmxLoader';
 
@@ -146,6 +147,7 @@ export class CompanionController {
   private targetSeatWorld = new Vector3();
   private smoothedRootPos = new Vector3();
   private hasInitialPos = false;
+  private handAnimator = new CompanionHandAnimator();
 
   constructor(
     scene: Scene,
@@ -250,6 +252,7 @@ export class CompanionController {
     this.snuggleBlend = 0;
     this.caressBlend = 0;
     this.isRubbingHead = false;
+    this.handAnimator.reset();
     this.hasInitialPos = false;
 
     if (id === 'none') {
@@ -416,6 +419,27 @@ export class CompanionController {
     const pool = spec.ahogeLines?.length ? spec.ahogeLines : spec.patLines;
     const line = pool[this.ahogeLineIndex % pool.length];
     this.ahogeLineIndex += 1;
+    return line;
+  }
+
+  /** Playful wink + V-sign peace gesture (`ウィンク` + `てへぺろ` + ✌️)! */
+  triggerWinkPeace(nowSec: number, explicitButton = false): string | null {
+    const spec = this.currentSpec;
+    if (!spec || !this.character) return null;
+    if (this.activePosture === 'sleep') this.activePosture = 'chat';
+    this.reactionKind = 'wink_tehe';
+    this.reactionUntilSec = nowSec + 4.2;
+    if (this.character.ahogeBones.length > 0) {
+      this.ahogeBoingUntilSec = nowSec + 2.4;
+    }
+    this.onRequestRender();
+    if (spec.id === 'furina' && furinaVoiceDirector.enabled) {
+      furinaVoiceDirector.triggerTouch('wink', { explicitButton });
+      return null;
+    }
+    this.talkUntilSec = nowSec + 2.6;
+    const line = FURINA_WINK_LINES[this.winkLineIndex % FURINA_WINK_LINES.length];
+    this.winkLineIndex += 1;
     return line;
   }
 
@@ -892,42 +916,45 @@ export class CompanionController {
     this.setBoneEuler(bones, '首', neckPitch, neckTurn, totalRoll * 0.55);
     this.setBoneEuler(bones, '頭', headPitch, headTurn, totalRoll);
 
-    this.setBoneEuler(bones, '左肩', 0, 0, -0.12 + breathSin * 0.02 + this.bopBlend * 0.03);
-    this.setBoneEuler(bones, '右肩', 0, 0, 0.12 - breathSin * 0.02 - this.bopBlend * 0.03);
-
-    // Tenderly raise inner hand near chest/cheek during `cheek_caress`!
-    const cBlend = this.caressBlend;
-    if (sign === 1) {
-      this.setBoneEuler(
-        bones,
-        '右腕',
-        MathUtils.lerp(-0.24, -0.78, cBlend),
-        MathUtils.lerp(-0.18, -0.42, cBlend),
-        MathUtils.lerp(0.46, 0.22, cBlend),
-      );
-      this.setBoneEuler(
-        bones,
-        '右ひじ',
-        MathUtils.lerp(-0.52, -1.65, cBlend),
-        MathUtils.lerp(-0.22, -0.35, cBlend),
-        MathUtils.lerp(-0.12, 0.25, cBlend),
-      );
-    } else {
-      this.setBoneEuler(
-        bones,
-        '左腕',
-        MathUtils.lerp(-0.24, -0.78, cBlend),
-        MathUtils.lerp(0.18, 0.42, cBlend),
-        MathUtils.lerp(-0.46, -0.22, cBlend),
-      );
-      this.setBoneEuler(
-        bones,
-        '左ひじ',
-        MathUtils.lerp(-0.52, -1.65, cBlend),
-        MathUtils.lerp(0.22, 0.35, cBlend),
-        MathUtils.lerp(0.12, -0.25, cBlend),
-      );
+    // Expressive Two-Hand & Articulated 10-Finger Choreography!
+    let targetGesture: HandGestureId = 'idle_tv';
+    if (wantSleep) {
+      targetGesture = 'sleep_nestle';
+    } else if (reactionActive && this.reactionKind === 'cheek_caress') {
+      targetGesture = 'cheek_caress';
+    } else if (reactionActive && this.reactionKind === 'wink_tehe') {
+      targetGesture = 'peace_wink';
+    } else if (reactionActive && this.reactionKind === 'ahoge_boing') {
+      targetGesture = 'ahoge_guard';
+    } else if (reactionActive && this.reactionKind === 'cute_pout') {
+      targetGesture = 'pout_cross';
+    } else if (
+      this.isRubbingHead ||
+      (reactionActive &&
+        (this.reactionKind === 'smile_turn' || this.reactionKind === 'cozy_snuggle'))
+    ) {
+      targetGesture = 'happy_clasp';
+    } else if (
+      this.activePosture === 'chat' ||
+      (this.activeId === 'furina' && furinaVoiceDirector.isSpeaking)
+    ) {
+      targetGesture = 'chat_grace';
     }
+
+    const speakingMouthNow =
+      this.activeId === 'furina' && furinaVoiceDirector.enabled && furinaVoiceDirector.isSpeaking
+        ? furinaVoiceDirector.sampleMouthOpenness(nowSec, dt)
+        : 0;
+
+    this.handAnimator.update(bones, targetGesture, {
+      dt,
+      nowSec,
+      sign,
+      breathSin,
+      bopBlend: this.bopBlend,
+      musicAmp,
+      speakingMouth: speakingMouthNow,
+    });
 
     // Lifelike micro-saccade eye gaze tracking viewer
     const microEyeX = Math.sin(nowSec * 0.9) * 0.015;
@@ -1034,7 +1061,7 @@ export class CompanionController {
         currentTrack?.vocalType === 'lyrical';
       let talkW = 0;
       if (furinaRealVoiceSpeaking) {
-        talkW = furinaVoiceDirector.sampleMouthOpenness(nowSec, dt) * 0.72;
+        talkW = speakingMouthNow * 0.72;
       } else if (isTalking) {
         talkW =
           Math.max(0, Math.sin(nowSec * 16.5) * 0.55 + Math.sin(nowSec * 9.7) * 0.45) *

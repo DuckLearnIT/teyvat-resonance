@@ -1068,13 +1068,16 @@ export class RoomEngine {
     this.triggerCompanionAction("pat");
   }
 
-  public triggerCompanionAction(kind: "pat" | "caress" | "ahoge" | "pout") {
+  public triggerCompanionAction(kind: "pat" | "caress" | "wink" | "ahoge" | "pout") {
     const nowSec = performance.now() / 1000;
     let line: string | null = null;
     let pitch = 1.35;
     if (kind === "caress") {
       line = this.companionController.triggerCheekCaress(nowSec, true);
       pitch = 1.42;
+    } else if (kind === "wink") {
+      line = this.companionController.triggerWinkPeace(nowSec, true);
+      pitch = 1.48;
     } else if (kind === "ahoge") {
       line = this.companionController.triggerAhogeBoing(nowSec, true);
       pitch = 1.55;

@@ -4,7 +4,7 @@ import { useAppStore } from "../store/useAppStore";
 import type { CompanionPosture, CompanionSeat } from "../types/music";
 
 interface CompanionTuningPanelProps {
-  onTriggerAction: (kind: "pat" | "caress" | "ahoge" | "pout") => void;
+  onTriggerAction: (kind: "pat" | "caress" | "wink" | "ahoge" | "pout") => void;
   onPlaySignatureSong: () => void;
 }
 
@@ -333,6 +333,13 @@ export function CompanionTuningPanel({
                 <>
                   <button
                     type="button"
+                    onClick={() => onTriggerAction("wink")}
+                    className="rounded-md bg-[#1b384d] px-2 py-1.5 text-[11px] font-bold text-[#ffe699] hover:bg-[#254b66]"
+                  >
+                    ✌️ Nháy mắt
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onTriggerAction("ahoge")}
                     className="rounded-md bg-[#1b384d] px-2 py-1.5 text-[11px] font-bold text-[#bde6ff] hover:bg-[#254b66]"
                   >
@@ -359,9 +366,9 @@ export function CompanionTuningPanel({
                   <button
                     type="button"
                     onClick={onPlaySignatureSong}
-                    className="rounded-md bg-[#d6a44a] px-2 py-1.5 text-[11px] font-extrabold text-[#0e1b24] hover:brightness-110"
+                    className="col-span-2 rounded-md bg-[#d6a44a] px-2 py-1.5 text-[11px] font-extrabold text-[#0e1b24] hover:brightness-110"
                   >
-                    ♫ La vaguelette
+                    ♫ Bật ngay La vaguelette
                   </button>
                 </>
               )}
