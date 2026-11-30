@@ -22,7 +22,7 @@ interface Props {
   onSettings: () => void;
   onNotice: () => void;
   onResync: () => void;
-  onCompanionAction: (kind: "pat" | "caress" | "wink" | "ahoge" | "pout") => void;
+  onCompanionAction: (kind: "pat" | "caress" | "ahoge" | "pout") => void;
   onPlaySignatureSong: () => void;
 }
 

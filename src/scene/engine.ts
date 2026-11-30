@@ -1068,24 +1068,21 @@ export class RoomEngine {
     this.triggerCompanionAction("pat");
   }
 
-  public triggerCompanionAction(kind: "pat" | "caress" | "wink" | "ahoge" | "pout") {
+  public triggerCompanionAction(kind: "pat" | "caress" | "ahoge" | "pout") {
     const nowSec = performance.now() / 1000;
     let line: string | null = null;
     let pitch = 1.35;
     if (kind === "caress") {
-      line = this.companionController.triggerCheekCaress(nowSec, true);
+      line = this.companionController.triggerCheekCaress(nowSec);
       pitch = 1.42;
-    } else if (kind === "wink") {
-      line = this.companionController.triggerWinkPeace(nowSec, true);
-      pitch = 1.48;
     } else if (kind === "ahoge") {
-      line = this.companionController.triggerAhogeBoing(nowSec, true);
+      line = this.companionController.triggerAhogeBoing(nowSec);
       pitch = 1.55;
     } else if (kind === "pout") {
-      line = this.companionController.triggerCutePout(nowSec, true);
+      line = this.companionController.triggerCutePout(nowSec);
       pitch = 0.96;
     } else {
-      line = this.companionController.triggerHeadPat(nowSec, true);
+      line = this.companionController.triggerHeadPat(nowSec);
     }
     const st = useAppStore.getState();
     playHoverTick(st.sfxEnabled, pitch);
@@ -2325,11 +2322,19 @@ export class RoomEngine {
       );
     }
 
+    const mvVideoVisible =
+      this.power.phase === "on" &&
+      st.tvBooted &&
+      st.tvChannel === "player" &&
+      st.playerVisualMode === "video" &&
+      Boolean(st.currentTrack?.youtubeId);
+
     this.companionController.update({
       nowSec: t,
       dt,
       tvOn: this.isOn,
       tvBooted: st.tvBooted,
+      mvVideoVisible,
       isPlaying: st.isPlaying,
       currentTrack: st.currentTrack,
       moodAccentHex: moodAccent,

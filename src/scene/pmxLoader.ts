@@ -39,11 +39,19 @@ export interface CharacterMorphChannels {
   gentleEye: number[];
   poutEye: number[];
   surprisedEye: number[];
+  lowerLidSmile: number[];
   smileMouth: number[];
   poutMouth: number[];
   teheMouth: number[];
-  talkMouth: number[];
+  vowelA: number[];
+  vowelI: number[];
+  vowelU: number[];
+  vowelE: number[];
+  vowelO: number[];
   shyBrow: number[];
+  happyBrow: number[];
+  raiseBrow: number[];
+  poutBrow: number[];
 }
 
 export interface SharedAnime2DUniforms {
@@ -115,11 +123,19 @@ const WANTED_MORPH_PATTERNS: Array<{
   { bucket: 'gentleEye', regex: /^(なごみ|なごみ1)$/i },
   { bucket: 'poutEye', regex: /^(じと目|ジト目)$/i },
   { bucket: 'surprisedEye', regex: /^(びっくり|びっくり1)$/i },
+  { bucket: 'lowerLidSmile', regex: /^(下眼上)$/i, panel: 2 },
   { bucket: 'smileMouth', regex: /^(口角上げ|にやり|にやり２|ω)$/i },
   { bucket: 'poutMouth', regex: /^(口角下げ|ん)$/i },
   { bucket: 'teheMouth', regex: /^(てへぺろ|ぺろっ)$/i },
-  { bucket: 'talkMouth', regex: /^(あ|あ２)$/i },
-  { bucket: 'shyBrow', regex: /^(恥ずかしい|困る)$/i },
+  { bucket: 'vowelA', regex: /^(あ)$/i, panel: 3 },
+  { bucket: 'vowelI', regex: /^(い)$/i, panel: 3 },
+  { bucket: 'vowelU', regex: /^(う)$/i, panel: 3 },
+  { bucket: 'vowelE', regex: /^(え)$/i, panel: 3 },
+  { bucket: 'vowelO', regex: /^(お)$/i, panel: 3 },
+  { bucket: 'shyBrow', regex: /^(恥ずかしい|困る)$/i, panel: 1 },
+  { bucket: 'happyBrow', regex: /^(にこり)$/i, panel: 1 },
+  { bucket: 'raiseBrow', regex: /^(上)$/i, panel: 1 },
+  { bucket: 'poutBrow', regex: /^(怒り)$/i, panel: 1 },
 ];
 
 /**
@@ -520,11 +536,19 @@ export async function loadPmxCharacter(
     gentleEye: [],
     poutEye: [],
     surprisedEye: [],
+    lowerLidSmile: [],
     smileMouth: [],
     poutMouth: [],
     teheMouth: [],
-    talkMouth: [],
+    vowelA: [],
+    vowelI: [],
+    vowelU: [],
+    vowelE: [],
+    vowelO: [],
     shyBrow: [],
+    happyBrow: [],
+    raiseBrow: [],
+    poutBrow: [],
   };
   const morphPositions: Float32BufferAttribute[] = [];
 
