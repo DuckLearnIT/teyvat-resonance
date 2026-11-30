@@ -12,6 +12,7 @@ import {
   Vector3,
 } from 'three';
 import { COMPANION_MAP, type CompanionSpec } from '../data/companions';
+import { furinaVoiceDirector } from '../player/furinaVoiceDirector';
 import type { CompanionId, CompanionPosture, CompanionSeat, Track } from '../types/music';
 import { P } from './frame';
 import { loadPmxCharacter, type LoadedPmxCharacter } from './pmxLoader';
@@ -63,7 +64,7 @@ export interface CompanionUpdateInput {
 }
 
 const CURIOUS_TAP_LINES: Record<string, string> = {
-  furina: 'Furina: "Ơi~ chồng gọi em hả? Muốn đổi cuộn băng mới hay muốn ôm em chặt hơn nè~?"',
+  furina: 'Furina: "Ơi~ chàng gọi thiếp sao? Muốn chọn cuộn băng mới hay muốn ôm thiếp chặt hơn nè~?"',
   columbina: 'Columbina: "Hửm...? Bạn vừa chạm nhẹ vào vai mình phải không~?"',
   hutao: 'Hu Tao: "Ơ kìa~ chọt vai hù bổn đường chủ hả? Bật bài nào sôi động đi!"',
   raiden: 'Ei: "Ngươi cần gì sao? Ta vẫn đang chăm chú lắng nghe bản nhạc này."',
@@ -84,9 +85,9 @@ const CURIOUS_TAP_LINES: Record<string, string> = {
 };
 
 const FURINA_WINK_LINES = [
-  'Furina: "Ehe~ nháy mắt tặng riêng cho khán giả VIP số một của đời em đó nha~★"',
-  'Furina: "Sao nào~ nhìn vợ ở cự ly gần thế này thấy tim đập thình thịch chưa?"',
-  'Furina: "Hì hì~ tối nay quý cô Furina chỉ biểu diễn độc quyền cho một mình anh thôi!"',
+  'Furina: "Ting~★ Hì hì, hàng ghế VIP độc quyền của thiếp lúc nào cũng chỉ là ở ngay trong lòng chàng thôi đó!"',
+  'Furina: "Sao nào~ nhìn thiếp ở cự ly gần thế này chàng thấy tim đập thình thịch chưa?"',
+  'Furina: "Hì hì~ tối nay quý cô Furina chỉ biểu diễn độc quyền cho một mình chàng thôi!"',
 ];
 
 export class CompanionController {
@@ -199,6 +200,7 @@ export class CompanionController {
     const now = performance.now() / 1000;
     return (
       this.isRubbingHead ||
+      (this.activeId === 'furina' && furinaVoiceDirector.isSpeaking) ||
       now < this.reactionUntilSec + 0.8 ||
       now < this.talkUntilSec + 0.3 ||
       now < this.ahogeBoingUntilSec + 0.3
@@ -214,7 +216,9 @@ export class CompanionController {
   setPosture(posture: CompanionPosture) {
     if (this.activePosture === posture) return;
     this.activePosture = posture;
-    this.talkUntilSec = performance.now() / 1000 + 2.2;
+    if (!(this.activeId === 'furina' && furinaVoiceDirector.enabled)) {
+      this.talkUntilSec = performance.now() / 1000 + 2.2;
+    }
     this.onRequestRender();
   }
 
@@ -223,6 +227,9 @@ export class CompanionController {
     if (posture) this.activePosture = posture;
     if (this.activeId === id) return;
 
+    if (id !== 'furina') {
+      furinaVoiceDirector.stop();
+    }
     this.activeId = id;
     this.abortCtrl?.abort();
     this.abortCtrl = null;
@@ -320,10 +327,14 @@ export class CompanionController {
       if (wasPouting && this.activeId === 'furina') {
         this.reactionKind = 'smile_turn';
         this.reactionUntilSec = nowSec + 3.8;
-        this.talkUntilSec = nowSec + 2.6;
         this.ahogeBoingUntilSec = nowSec + 2.4;
         this.onRequestRender();
-        return 'Furina: "Hì hì~ dỗi xíu cho anh dỗ thôi, thương chồng nhất trên đời mà~♥"';
+        if (furinaVoiceDirector.enabled) {
+          furinaVoiceDirector.triggerTouch('forgive');
+          return null;
+        }
+        this.talkUntilSec = nowSec + 2.6;
+        return 'Furina: "Hì hì~ thiếp dỗi xíu cho chàng dỗ thôi, thương chàng nhất trên đời mà~♥"';
       }
       if (this.activePosture === 'chat' && this.currentSpec?.caressLines?.length) {
         return this.triggerCheekCaress(nowSec);
@@ -334,69 +345,96 @@ export class CompanionController {
     return null;
   }
 
+  /** Warm visual turn & smile accompanying autonomous voice events (session greeting / welcome back). */
+  triggerAutonomousVoiceGesture(nowSec: number) {
+    if (!this.character || this.activePosture === 'sleep') return;
+    this.reactionKind = 'smile_turn';
+    this.reactionUntilSec = nowSec + 4.0;
+    if (this.character.ahogeBones.length > 0) {
+      this.ahogeBoingUntilSec = nowSec + 2.4;
+    }
+    this.onRequestRender();
+  }
+
   /** Explicit warm head-pat reaction. */
-  triggerHeadPat(nowSec: number): string | null {
+  triggerHeadPat(nowSec: number, explicitButton = false): string | null {
     const spec = this.currentSpec;
     if (!spec || !this.character) return null;
     if (this.activePosture === 'sleep') this.activePosture = 'tv';
     this.reactionKind = 'smile_turn';
     this.reactionUntilSec = nowSec + 3.8;
-    this.talkUntilSec = nowSec + 2.6;
     if (this.character.ahogeBones.length > 0) {
       this.ahogeBoingUntilSec = nowSec + 2.2;
     }
+    this.onRequestRender();
+    if (spec.id === 'furina' && furinaVoiceDirector.enabled) {
+      furinaVoiceDirector.triggerTouch('pat', { explicitButton });
+      return null;
+    }
+    this.talkUntilSec = nowSec + 2.6;
     const line = spec.patLines[this.patLineIndex % spec.patLines.length];
     this.patLineIndex += 1;
-    this.onRequestRender();
     return line;
   }
 
   /** Tender cheek-caress & hand-hold reaction (especially rich for Wifey Furina!). */
-  triggerCheekCaress(nowSec: number): string | null {
+  triggerCheekCaress(nowSec: number, explicitButton = false): string | null {
     const spec = this.currentSpec;
     if (!spec || !this.character) return null;
     if (this.activePosture === 'sleep') this.activePosture = 'chat';
     this.reactionKind = 'cheek_caress';
     this.reactionUntilSec = nowSec + 4.2;
-    this.talkUntilSec = nowSec + 2.8;
     if (this.character.ahogeBones.length > 0) {
       this.ahogeBoingUntilSec = nowSec + 2.6;
     }
+    this.onRequestRender();
+    if (spec.id === 'furina' && furinaVoiceDirector.enabled) {
+      furinaVoiceDirector.triggerTouch('caress', { explicitButton });
+      return null;
+    }
+    this.talkUntilSec = nowSec + 2.8;
     const pool = spec.caressLines?.length ? spec.caressLines : spec.patLines;
     const line = pool[this.caressLineIndex % pool.length];
     this.caressLineIndex += 1;
-    this.onRequestRender();
     return line;
   }
 
   /** Flicking / poking Furina's iconic ahoge curl (`DM_0_1..DM_6_1`)! */
-  triggerAhogeBoing(nowSec: number): string | null {
+  triggerAhogeBoing(nowSec: number, explicitButton = false): string | null {
     const spec = this.currentSpec;
     if (!spec || !this.character) return null;
     if (this.activePosture === 'sleep') this.activePosture = 'tv';
     this.reactionKind = 'ahoge_boing';
     this.reactionUntilSec = nowSec + 3.5;
     this.ahogeBoingUntilSec = nowSec + 3.2;
+    this.onRequestRender();
+    if (spec.id === 'furina' && furinaVoiceDirector.enabled) {
+      furinaVoiceDirector.triggerTouch('ahoge', { explicitButton });
+      return null;
+    }
     this.talkUntilSec = nowSec + 2.6;
     const pool = spec.ahogeLines?.length ? spec.ahogeLines : spec.patLines;
     const line = pool[this.ahogeLineIndex % pool.length];
     this.ahogeLineIndex += 1;
-    this.onRequestRender();
     return line;
   }
 
   /** Cute bratty-sweet sulky pout (`じと目` + `口角下げ` + drooping ahoge)! */
-  triggerCutePout(nowSec: number): string | null {
+  triggerCutePout(nowSec: number, explicitButton = false): string | null {
     const spec = this.currentSpec;
     if (!spec || !this.character) return null;
     if (this.activePosture === 'sleep') this.activePosture = 'tv';
     this.reactionKind = 'cute_pout';
     this.reactionUntilSec = nowSec + 5.4;
+    this.onRequestRender();
+    if (spec.id === 'furina' && furinaVoiceDirector.enabled) {
+      furinaVoiceDirector.triggerTouch('pout', { explicitButton });
+      return null;
+    }
     this.talkUntilSec = nowSec + 2.8;
     const pool = spec.poutLines?.length ? spec.poutLines : spec.patLines;
     const line = pool[this.poutLineIndex % pool.length];
     this.poutLineIndex += 1;
-    this.onRequestRender();
     return line;
   }
 
@@ -413,20 +451,28 @@ export class CompanionController {
     if (nowSec < this.reactionUntilSec && this.reactionKind === 'cute_pout' && spec.id === 'furina') {
       this.reactionKind = 'smile_turn';
       this.reactionUntilSec = nowSec + 3.8;
-      this.talkUntilSec = nowSec + 2.5;
       this.ahogeBoingUntilSec = nowSec + 2.4;
       this.onRequestRender();
-      return 'Furina: "Ehe~ dỗ nhanh thế thì tha lỗi cho anh liền đó! Yêu anh nhất~♥"';
+      if (furinaVoiceDirector.enabled) {
+        furinaVoiceDirector.triggerTouch('forgive');
+        return null;
+      }
+      this.talkUntilSec = nowSec + 2.5;
+      return 'Furina: "H-Hứ...! Chàng dỗ ngọt nhanh thế thì lần này thiếp tha cho chàng đó~♥"';
     }
 
     if (this.activePosture === 'sleep') {
       this.activePosture = 'tv';
       this.reactionKind = 'curious_peek';
       this.reactionUntilSec = nowSec + 3.4;
-      this.talkUntilSec = nowSec + 2.4;
       this.onRequestRender();
+      if (spec.id === 'furina' && furinaVoiceDirector.enabled) {
+        furinaVoiceDirector.triggerTouch('pat');
+        return null;
+      }
+      this.talkUntilSec = nowSec + 2.4;
       return spec.id === 'furina'
-        ? 'Furina: "Ưm... em ngủ quên trong lòng anh mất... Ôm em thêm xíu nữa đi~"'
+        ? 'Furina: "Ưm... thiếp ngủ quên trong lòng chàng mất... Ôm thiếp thêm chút nữa đi~"'
         : `${spec.shortName}: "Ưm... mình ngủ quên mất, nghe tiếp cùng bạn nè~"`;
     }
 
@@ -437,10 +483,14 @@ export class CompanionController {
       if (zone === 'shoulder' && step % 2 === 1) {
         this.reactionKind = 'cozy_snuggle';
         this.reactionUntilSec = nowSec + 3.6;
-        this.talkUntilSec = nowSec + 2.4;
         this.ahogeBoingUntilSec = nowSec + 2.0;
         this.onRequestRender();
-        return 'Furina: "Hì~ tựa sát vào ngực chồng thế này ấm ơi là ấm luôn~♥"';
+        if (furinaVoiceDirector.enabled) {
+          furinaVoiceDirector.triggerTouch('pat');
+          return null;
+        }
+        this.talkUntilSec = nowSec + 2.4;
+        return 'Furina: "Hì~ tựa sát vào ngực chàng thế này ấm ơi là ấm luôn~♥"';
       }
       switch (step) {
         case 0:
@@ -450,25 +500,37 @@ export class CompanionController {
         case 2: {
           this.reactionKind = 'wink_tehe';
           this.reactionUntilSec = nowSec + 3.6;
-          this.talkUntilSec = nowSec + 2.5;
           this.ahogeBoingUntilSec = nowSec + 2.2;
+          this.onRequestRender();
+          if (furinaVoiceDirector.enabled) {
+            furinaVoiceDirector.triggerTouch('wink');
+            return null;
+          }
+          this.talkUntilSec = nowSec + 2.5;
           const line = FURINA_WINK_LINES[this.winkLineIndex % FURINA_WINK_LINES.length];
           this.winkLineIndex += 1;
-          this.onRequestRender();
           return line;
         }
         case 3:
           this.reactionKind = 'curious_peek';
           this.reactionUntilSec = nowSec + 3.4;
-          this.talkUntilSec = nowSec + 2.4;
           this.onRequestRender();
+          if (furinaVoiceDirector.enabled) {
+            furinaVoiceDirector.triggerTouch('pat');
+            return null;
+          }
+          this.talkUntilSec = nowSec + 2.4;
           return CURIOUS_TAP_LINES.furina;
         case 4:
           this.reactionKind = 'cozy_snuggle';
           this.reactionUntilSec = nowSec + 3.6;
-          this.talkUntilSec = nowSec + 2.4;
           this.onRequestRender();
-          return 'Furina: "Cứ ngồi yên cho em dựa lưng nghe hết bài này nha chồng yêu~"';
+          if (furinaVoiceDirector.enabled) {
+            furinaVoiceDirector.triggerTouch('caress');
+            return null;
+          }
+          this.talkUntilSec = nowSec + 2.4;
+          return 'Furina: "Cứ ngồi yên cho thiếp tựa lưng nghe hết bài này nha chàng~"';
         default:
           return this.triggerCutePout(nowSec);
       }
@@ -515,13 +577,21 @@ export class CompanionController {
       if (spec.id === 'furina' && track) {
         if (track.title.toLowerCase().includes('vaguelette')) {
           this.reactionKind = 'cheek_caress';
-          this.reactionUntilSec = nowSec + 4.4;
+          this.reactionUntilSec = nowSec + 4.8;
+          if (furinaVoiceDirector.enabled) {
+            furinaVoiceDirector.triggerMusicEvent('tape_insert', track);
+            return null;
+          }
           this.talkUntilSec = nowSec + 3.0;
-          return '♥ Furina: "La vaguelette kìa...! Để em khẽ hát bản nhạc này tặng riêng mình anh nhé~♪"';
+          return '♥ Furina: "A... La vaguelette kìa! Đêm nay để thiếp khẽ ngân nga dành tặng riêng mình chàng nhé~♪"';
+        }
+        if (furinaVoiceDirector.enabled) {
+          furinaVoiceDirector.triggerMusicEvent('tape_insert', track);
+          return null;
         }
         if (track.region.toLowerCase().includes('fontaine')) {
           this.talkUntilSec = nowSec + 2.4;
-          return `♥ Furina: "A, giai điệu Fontaine thân thương quá! Anh tâm lý số một luôn~"`;
+          return `♥ Furina: "Oa, giai điệu Fontaine thân thương quá! Ngồi nghe cùng chàng lại càng dịu êm~"`;
         }
       }
 
@@ -538,10 +608,14 @@ export class CompanionController {
     if (event === 'like_track') {
       this.reactionKind = 'smile_turn';
       this.reactionUntilSec = nowSec + 2.8;
-      this.talkUntilSec = nowSec + 2.2;
       this.onRequestRender();
+      if (spec.id === 'furina' && furinaVoiceDirector.enabled) {
+        furinaVoiceDirector.triggerMusicEvent('like_track', track);
+        return null;
+      }
+      this.talkUntilSec = nowSec + 2.2;
       return spec.id === 'furina'
-        ? '♥ Furina: "Hì~ bài nào chồng thích em cũng nhớ hết vào danh sách yêu thích của hai đứa rồi!"'
+        ? '♥ Furina: "Ehehe~ bài nào chàng thích thiếp cũng ghi nhớ hết trong lòng rồi đó nha!"'
         : `♥ ${spec.shortName}: "Bản nhạc này hay thật đấy, mình cũng thích lắm!"`;
     }
 
@@ -953,20 +1027,26 @@ export class CompanionController {
           ? MathUtils.clamp(this.caressBlend + (isPout ? 0.8 : 0) + (isAhogeSurprise ? 0.75 : 0), 0, 1)
           : 0;
 
-      // Real-time lip-sync when speaking + gentle humming during lyrical vocals!
-      const isTalking = nowSec < this.talkUntilSec;
+      // Real-time WebAudio RMS lip-sync for Furina's Japanese voice + gentle humming during lyrical vocals!
+      const furinaRealVoiceSpeaking =
+        this.activeId === 'furina' && furinaVoiceDirector.enabled && furinaVoiceDirector.isSpeaking;
+      const isTalking = furinaRealVoiceSpeaking || nowSec < this.talkUntilSec;
       const isHummingLyrical =
         !isTalking &&
         !wantSleep &&
         isPlaying &&
         currentTrack?.vocalType === 'lyrical';
       let talkW = 0;
-      if (isTalking) {
+      if (furinaRealVoiceSpeaking) {
+        talkW = furinaVoiceDirector.sampleMouthOpenness(nowSec, dt) * 0.72;
+      } else if (isTalking) {
         talkW =
           Math.max(0, Math.sin(nowSec * 16.5) * 0.55 + Math.sin(nowSec * 9.7) * 0.45) *
           0.34;
       } else if (isHummingLyrical) {
         talkW = Math.max(0, Math.sin(nowSec * 5.2) * 0.5 + 0.3) * 0.14;
+      } else if (this.activeId === 'furina') {
+        furinaVoiceDirector.sampleMouthOpenness(nowSec, dt);
       }
 
       const poutMouthW = isPout ? MathUtils.clamp(turnSmooth * 0.85, 0, 0.85) : 0;

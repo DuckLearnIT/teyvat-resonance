@@ -36,6 +36,8 @@ export function CompanionTuningPanel({
   const scale = settings.companionScale ?? 1;
   const brightness = settings.companionBrightness ?? 1;
   const hatOff = Boolean(settings.companionHatOff);
+  const voiceEnabled = settings.companionVoiceEnabled ?? true;
+  const voiceVolume = settings.companionVoiceVolume ?? 0.9;
   const activeSeat: CompanionSeat = settings.companionSeat ?? "center";
   const activePosture: CompanionPosture = settings.companionPosture ?? "tv";
 
@@ -266,6 +268,41 @@ export function CompanionTuningPanel({
                 className="mt-1 h-1.5 w-full cursor-pointer accent-[#a78bfa]"
               />
             </div>
+
+            {/* Japanese Voice Volume & Toggle (Furina Voice Clone) */}
+            {isFurina && (
+              <div className="border-t border-white/8 pt-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => updateTuning({ companionVoiceEnabled: !voiceEnabled })}
+                    className="flex items-center gap-1.5 font-bold text-[#cfe0e8] hover:text-white"
+                  >
+                    <span
+                      className={`inline-block h-2 w-2 rounded-full ${
+                        voiceEnabled ? "bg-[#58b8f5]" : "bg-[#5a6b75]"
+                      }`}
+                    />
+                    <span>Giọng Nhật (Phụ đề Việt)</span>
+                  </button>
+                  <span className="font-mono text-[10.5px] text-[#7ec8f5]">
+                    {voiceEnabled ? `${Math.round(voiceVolume * 100)}%` : "TẮT"}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  disabled={!voiceEnabled}
+                  value={voiceVolume}
+                  onChange={(e) =>
+                    updateTuning({ companionVoiceVolume: Number(e.target.value) })
+                  }
+                  className="mt-1 h-1.5 w-full cursor-pointer accent-[#58b8f5] disabled:opacity-40"
+                />
+              </div>
+            )}
           </div>
 
           {/* Bespoke Wifey Furina / Companion Affectionate Actions */}

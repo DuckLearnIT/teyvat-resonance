@@ -15,6 +15,7 @@ import familyUrl from "../assets/poster-family.png";
 import rightUrl from "../assets/poster-right.png";
 import { MOOD_MAP, REGION_ACCENT_COLORS } from "../engine/moods";
 import { matchesGameFilter, matchesVocalFilter } from "../engine/recommender";
+import { furinaVoiceDirector } from "../player/furinaVoiceDirector";
 import { useAppStore } from "../store/useAppStore";
 import type { ScoredTrack, Track, TvChannel, VocalFilter } from "../types/music";
 import { formatDuration, GAME_META, VOCAL_TYPE_META } from "../utils/format";
@@ -291,6 +292,14 @@ export class RoomEngine {
     canvas.addEventListener("wheel", this.onCanvasWheel, { passive: false });
 
     this.unsubscribeStore = useAppStore.subscribe((state, prev) => {
+      furinaVoiceDirector.configure({
+        enabled: state.settings.companionVoiceEnabled ?? true,
+        volume: state.settings.companionVoiceVolume ?? 0.9,
+        globalMuted: state.settings.muted,
+      });
+
+      const isFurinaActive = (state.settings.companionId ?? "furina") === "furina";
+
       if (!state.currentTrack) {
         this.insertedSlotIndex = null;
       }
@@ -307,6 +316,52 @@ export class RoomEngine {
               ? "off"
               : "turningOff",
         );
+      }
+      if (!state.tvPower && prev.tvPower && isFurinaActive && this.windowFocused) {
+        if (furinaVoiceDirector.triggerStateTransition("tv_power_off")) {
+          this.wakeLoop(6500);
+        }
+      }
+      if (state.tvBooted && !prev.tvBooted && isFurinaActive && this.windowFocused) {
+        window.setTimeout(() => {
+          const cur = useAppStore.getState();
+          if ((cur.settings.companionId ?? "furina") === "furina" && this.windowFocused) {
+            if (furinaVoiceDirector.trySessionGreeting()) {
+              this.companionController.triggerAutonomousVoiceGesture(performance.now() / 1000);
+              this.wakeLoop(7000);
+            }
+          }
+        }, 1050);
+      }
+
+      if (
+        isFurinaActive &&
+        Boolean(state.settings.companionHatOff) !== Boolean(prev.settings.companionHatOff) &&
+        !prev.isLoading
+      ) {
+        if (
+          furinaVoiceDirector.triggerStateTransition(
+            state.settings.companionHatOff ? "hat_off" : "hat_on",
+          )
+        ) {
+          this.wakeLoop(6500);
+        }
+      }
+
+      if (
+        isFurinaActive &&
+        state.settings.companionPosture !== prev.settings.companionPosture &&
+        !prev.isLoading
+      ) {
+        if (state.settings.companionPosture === "chat") {
+          if (furinaVoiceDirector.triggerStateTransition("posture_chat")) {
+            this.wakeLoop(6500);
+          }
+        } else if (state.settings.companionPosture === "sleep") {
+          if (furinaVoiceDirector.triggerStateTransition("posture_sleep")) {
+            this.wakeLoop(6500);
+          }
+        }
       }
 
       if (
@@ -390,6 +445,11 @@ export class RoomEngine {
     this.room = buildRoom({ family, right });
     this.scene.add(this.room.group);
     const initSettings = useAppStore.getState().settings;
+    furinaVoiceDirector.configure({
+      enabled: initSettings.companionVoiceEnabled ?? true,
+      volume: initSettings.companionVoiceVolume ?? 0.9,
+      globalMuted: initSettings.muted,
+    });
     this.companionController.setCompanion(
       initSettings.companionId ?? "furina",
       initSettings.companionSeat ?? "center",
@@ -459,10 +519,19 @@ export class RoomEngine {
     this.crtDirty = true;
     this.vcrDirty = true;
     this.options.onPowerSaveChange?.(false);
+    const st = useAppStore.getState();
+    if ((st.settings.companionId ?? "furina") === "furina") {
+      if (furinaVoiceDirector.notifyWindowFocus()) {
+        this.companionController.triggerAutonomousVoiceGesture(performance.now() / 1000);
+        this.wakeLoop(6500);
+        return;
+      }
+    }
     this.wakeLoop(1400);
   };
 
   private onWindowBlur = () => {
+    furinaVoiceDirector.notifyWindowBlur();
     this.windowFocused = false;
     this.activeUntil = 0;
     this.connect.t0 = -1;
@@ -1004,22 +1073,23 @@ export class RoomEngine {
     let line: string | null = null;
     let pitch = 1.35;
     if (kind === "caress") {
-      line = this.companionController.triggerCheekCaress(nowSec);
+      line = this.companionController.triggerCheekCaress(nowSec, true);
       pitch = 1.42;
     } else if (kind === "ahoge") {
-      line = this.companionController.triggerAhogeBoing(nowSec);
+      line = this.companionController.triggerAhogeBoing(nowSec, true);
       pitch = 1.55;
     } else if (kind === "pout") {
-      line = this.companionController.triggerCutePout(nowSec);
+      line = this.companionController.triggerCutePout(nowSec, true);
       pitch = 0.96;
     } else {
-      line = this.companionController.triggerHeadPat(nowSec);
+      line = this.companionController.triggerHeadPat(nowSec, true);
     }
-    if (!line) return;
     const st = useAppStore.getState();
     playHoverTick(st.sfxEnabled, pitch);
-    st.showOsd(`♥ ${line}`);
-    this.wakeLoop(4200);
+    if (line) {
+      st.showOsd(`♥ ${line}`);
+    }
+    this.wakeLoop(5500);
   }
 
   private performHoverRaycast(clientX: number, clientY: number) {
@@ -2244,6 +2314,13 @@ export class RoomEngine {
       (st.currentTrack && REGION_ACCENT_COLORS[st.currentTrack.region]) ||
       MOOD_MAP[st.settings.activeMood]?.accentHex ||
       "#6ec4f0";
+
+    if ((st.settings.companionId ?? "furina") === "furina" && this.windowFocused) {
+      furinaVoiceDirector.tickAmbient(
+        st.isPlaying && this.isOn,
+        (st.settings.companionPosture ?? "tv") === "sleep",
+      );
+    }
 
     this.companionController.update({
       nowSec: t,

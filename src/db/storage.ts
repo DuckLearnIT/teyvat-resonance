@@ -52,6 +52,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   companionScale: 1,
   companionBrightness: 1,
   companionHatOff: false,
+  companionVoiceEnabled: true,
+  companionVoiceVolume: 0.9,
 };
 
 let dbPromise: Promise<IDBPDatabase<TeyvatResonanceDB>> | null = null;

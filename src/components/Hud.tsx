@@ -3,6 +3,7 @@ import type { HoverHint } from "../scene/engine";
 import { useAppStore } from "../store/useAppStore";
 import { VOCAL_TYPE_META } from "../utils/format";
 import { CompanionTuningPanel } from "./CompanionTuningPanel";
+import { FurinaSubtitleBar } from "./FurinaSubtitleBar";
 import {
   CompanionGlyph,
   GearGlyph,
@@ -111,6 +112,8 @@ export function Hud({
         onTriggerAction={onCompanionAction}
         onPlaySignatureSong={onPlaySignatureSong}
       />
+
+      <FurinaSubtitleBar />
 
       <HudButton
         label="Thuật toán học gu AI Taste DNA & Chuyển động camera"

@@ -224,6 +224,8 @@ export interface AppSettings {
   companionScale?: number;
   companionBrightness?: number;
   companionHatOff?: boolean;
+  companionVoiceEnabled?: boolean;
+  companionVoiceVolume?: number;
 }
 
 export type TvChannel = 'mood' | 'player' | 'library' | 'dna' | 'companion';

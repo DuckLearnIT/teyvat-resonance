@@ -152,6 +152,8 @@ interface AppState {
         | 'companionScale'
         | 'companionBrightness'
         | 'companionHatOff'
+        | 'companionVoiceEnabled'
+        | 'companionVoiceVolume'
       >
     >
   ) => void;
@@ -552,14 +554,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ settings: nextSettings });
     persistSettingsDebounced(nextSettings);
     const compId = nextSettings.companionId ?? 'furina';
-    const spec = compId !== 'none' ? COMPANION_MAP[compId] : null;
-    const name = spec?.shortName ?? 'Bạn đồng hành';
-    if (companionPosture === 'chat') {
-      get().showOsd(`♥ ${name}: "Quay lại nhìn bạn nghe nhạc thích hơn nè~"` );
-    } else if (companionPosture === 'sleep') {
-      get().showOsd(`☾ ${name} đang lim dim tựa vào ngực bạn nghe nhạc đêm...`);
-    } else {
-      get().showOsd(`▶ ${name} tựa lưng cùng bạn xem màn hình TV`);
+    const furinaVoiceActive =
+      compId === 'furina' && (nextSettings.companionVoiceEnabled ?? true);
+    if (!furinaVoiceActive) {
+      const spec = compId !== 'none' ? COMPANION_MAP[compId] : null;
+      const name = spec?.shortName ?? 'Bạn đồng hành';
+      if (companionPosture === 'chat') {
+        get().showOsd(
+          compId === 'furina'
+            ? '♥ Furina: "Quay lại ngắm gương mặt chàng thế này hạnh phúc hơn nhiều~"'
+            : `♥ ${name}: "Quay lại nhìn bạn nghe nhạc thích hơn nè~"`
+        );
+      } else if (companionPosture === 'sleep') {
+        get().showOsd(`☾ ${name} đang lim dim tựa vào ngực nghe nhạc đêm...`);
+      } else {
+        get().showOsd(`▶ ${name} tựa lưng cùng xem màn hình TV`);
+      }
     }
   },
 
