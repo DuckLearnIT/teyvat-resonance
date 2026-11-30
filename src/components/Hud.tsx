@@ -116,7 +116,7 @@ export function Hud({
           e.stopPropagation();
           onPlay();
         }}
-        className={`press-to-play pointer-events-auto absolute left-1/2 whitespace-nowrap ${on ? "" : "is-off"}`}
+        className={`press-to-play pointer-events-auto absolute left-1/2 whitespace-nowrap ${on ? "" : "is-off"} ${!tvBooted ? "is-boot" : ""}`}
         style={{
           top: `calc(50% + var(--u) * 377.7px)`,
           fontSize: !tvBooted ? u(34.5) : u(23),
@@ -129,7 +129,7 @@ export function Hud({
       {showPhysicalTooltip && (
         <div
           style={{ left: `${tipLeft}px`, top: `${tipTop}px` }}
-          className="pointer-events-none fixed z-30 max-w-[292px] rounded-lg border border-white/15 bg-[#0c1418]/92 px-3 py-2 shadow-2xl backdrop-blur-md"
+          className="pointer-events-none fixed z-30 max-w-[292px] rounded-lg border border-white/15 bg-[#0c1418]/96 px-3 py-2 shadow-2xl"
         >
           <div className="flex items-start gap-2.5">
             <span
@@ -158,7 +158,7 @@ export function Hud({
 
       {/* Compact Vietnamese IME Search Pill when searching CH-03 Kho Băng */}
       {searchInputOpen && (
-        <div className="pointer-events-auto absolute top-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#65c998]/45 bg-[#0d1920]/95 px-4 py-2 shadow-2xl backdrop-blur-md">
+        <div className="pointer-events-auto absolute top-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#65c998]/45 bg-[#0d1920]/98 px-4 py-2 shadow-2xl">
           <span className="text-xs font-bold text-[#65c998]">TÌM BĂNG:</span>
           <input
             ref={searchRef}
@@ -198,7 +198,7 @@ export function Hud({
           {toasts.slice(-1).map((t) => (
             <div
               key={t.id}
-              className="rounded-full border border-white/12 bg-[#0d181e]/90 px-4 py-1.5 text-xs font-semibold text-[#dbe8ee] shadow-lg backdrop-blur-sm"
+              className="rounded-full border border-white/12 bg-[#0d181e]/96 px-4 py-1.5 text-xs font-semibold text-[#dbe8ee] shadow-lg"
             >
               {t.message}
             </div>

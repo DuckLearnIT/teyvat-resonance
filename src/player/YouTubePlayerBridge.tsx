@@ -38,6 +38,7 @@ interface YTPlayerInstance {
   pauseVideo: () => void;
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
   setVolume: (vol: number) => void;
+  setPlaybackQuality?: (suggestedQuality: string) => void;
   mute: () => void;
   unMute: () => void;
   getCurrentTime: () => number;
@@ -84,9 +85,16 @@ export function YouTubePlayerBridge({
   const playingTimerRef = useRef<number | undefined>(undefined);
 
   const [streamPlaying, setStreamPlaying] = useState(false);
+  const [tabHidden, setTabHidden] = useState(
+    () => typeof document !== "undefined" && document.hidden,
+  );
 
   const currentTrack = useAppStore((s) => s.currentTrack);
   const isPlaying = useAppStore((s) => s.isPlaying);
+  const tvBooted = useAppStore((s) => s.tvBooted);
+  const tvChannel = useAppStore((s) => s.tvChannel);
+  const tvPower = useAppStore((s) => s.tvPower);
+  const playerVisualMode = useAppStore((s) => s.playerVisualMode);
   const volume = useAppStore((s) => s.settings.volume);
   const muted = useAppStore((s) => s.settings.muted);
   const seekTargetSec = useAppStore((s) => s.seekTargetSec);
@@ -226,19 +234,57 @@ export function YouTubePlayerBridge({
     clearSeekTarget();
   }, [seekTargetSec, clearSeekTarget]);
 
+  const mvActuallyWatched =
+    !tabHidden &&
+    tvPower &&
+    tvBooted &&
+    tvChannel === "player" &&
+    playerVisualMode === "video";
+
+  // Lower YouTube video stream resolution when listening in background or non-MV channel to save GPU decode!
   useEffect(() => {
-    if (!isPlaying) return;
+    const onVis = () => {
+      const hidden = document.hidden;
+      setTabHidden(hidden);
+      if (!hidden && readyRef.current && playerRef.current) {
+        const cur = playerRef.current.getCurrentTime?.() ?? 0;
+        const dur = playerRef.current.getDuration?.() ?? 0;
+        if (Number.isFinite(cur) && cur >= 0) {
+          setProgress(cur, Number.isFinite(dur) && dur > 0 ? dur : 0);
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [setProgress]);
+
+  useEffect(() => {
+    if (!readyRef.current || !playerRef.current) return;
+    try {
+      playerRef.current.setPlaybackQuality?.(mvActuallyWatched ? "default" : "small");
+    } catch {
+      // Ignore if unsupported
+    }
+  }, [mvActuallyWatched, currentTrack?.youtubeId]);
+
+  // Zero-timer background mode: pause UI polling completely when tab is hidden!
+  useEffect(() => {
+    if (!isPlaying || tabHidden) return;
+    let lastWholeSec = -1;
     const timer = window.setInterval(() => {
+      if (document.hidden) return;
       const p = playerRef.current;
       if (!readyRef.current || !p) return;
       const cur = p.getCurrentTime?.() ?? 0;
       const dur = p.getDuration?.() ?? 0;
-      if (Number.isFinite(cur) && cur >= 0) {
+      const whole = Math.floor(cur);
+      if (Number.isFinite(cur) && cur >= 0 && whole !== lastWholeSec) {
+        lastWholeSec = whole;
         setProgress(cur, Number.isFinite(dur) && dur > 0 ? dur : 0);
       }
-    }, 250);
+    }, 500);
     return () => window.clearInterval(timer);
-  }, [isPlaying, setProgress]);
+  }, [isPlaying, tabHidden, setProgress]);
 
   useEffect(() => {
     if (!currentTrack || !("mediaSession" in navigator)) return;
@@ -292,33 +338,38 @@ export function YouTubePlayerBridge({
         <div ref={hostRef} className="pointer-events-none h-full w-full" />
       </div>
 
-      {/* Diegetic CRT VHS Shield when paused or tuning so YouTube's spinner & "More videos" never appear */}
-      <div
-        className={`pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-[#0b1822] transition-opacity duration-200 ${
-          showVhsDeckShield ? "opacity-100" : "opacity-0"
-        }`}
-      >
-        {currentTrack?.coverUrl && (
-          <img
-            src={currentTrack.coverUrl}
-            alt=""
-            className="absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-[2px]"
-          />
-        )}
-        <div className="relative z-10 flex flex-col items-center gap-2 px-4 text-center">
-          <div className="rounded border border-[#6ce0a6]/45 bg-[#09151d]/85 px-3 py-1 font-mono text-[11px] font-bold tracking-wider text-[#6ce0a6]">
-            {isPlaying ? "▶ VHS HI-FI • ĐANG ĐỌC ĐẦU TỪ..." : "❚❚ PAUSE • BẤM MÀN HÌNH ĐỂ PHÁT TIẾP"}
+      {/* Diegetic CRT VHS Shield when paused or tuning (only painted when MV is visible!) */}
+      {mvActuallyWatched && (
+        <>
+          <div
+            className={`pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-[#0b1822] transition-opacity duration-200 ${
+              showVhsDeckShield ? "opacity-100" : "opacity-0"
+            }`}
+          >
+            {currentTrack?.coverUrl && (
+              <img
+                src={currentTrack.coverUrl}
+                alt=""
+                className="absolute inset-0 h-full w-full object-cover opacity-30"
+              />
+            )}
+            <div className="relative z-10 flex flex-col items-center gap-2 px-4 text-center">
+              <div className="rounded border border-[#6ce0a6]/45 bg-[#09151d]/95 px-3 py-1 font-mono text-[11px] font-bold tracking-wider text-[#6ce0a6]">
+                {isPlaying
+                  ? "▶ VHS HI-FI • ĐANG ĐỌC ĐẦU TỪ..."
+                  : "❚❚ PAUSE • BẤM MÀN HÌNH ĐỂ PHÁT TIẾP"}
+              </div>
+              {currentTrack && (
+                <p className="max-w-[85%] truncate text-sm font-extrabold text-[#e4f0f5] drop-shadow">
+                  {currentTrack.title}
+                </p>
+              )}
+            </div>
           </div>
-          {currentTrack && (
-            <p className="max-w-[85%] truncate text-sm font-extrabold text-[#e4f0f5] drop-shadow">
-              {currentTrack.title}
-            </p>
-          )}
-        </div>
-      </div>
 
-      {/* Curved CRT Glass Reflection & Scanlines */}
-      <div className="crt-mv-glass pointer-events-none absolute inset-0" />
+          <div className="crt-mv-glass pointer-events-none absolute inset-0" />
+        </>
+      )}
     </div>
   );
 }

@@ -11,6 +11,7 @@ interface Props {
   onReady: () => void;
   onHoverHint: (hint: HoverHint | null) => void;
   onMvViewport: (rect: MvViewportRect) => void;
+  onPowerSaveChange: (ecoActive: boolean) => void;
   onExportJson: () => void;
   onImportJson: () => void;
 }
@@ -22,6 +23,7 @@ export function RetroRoom({
   onReady,
   onHoverHint,
   onMvViewport,
+  onPowerSaveChange,
   onExportJson,
   onImportJson,
 }: Props) {
@@ -31,6 +33,7 @@ export function RetroRoom({
     onReady,
     onHoverHint,
     onMvViewport,
+    onPowerSaveChange,
     onExportJson,
     onImportJson,
   });
@@ -39,6 +42,7 @@ export function RetroRoom({
     onReady,
     onHoverHint,
     onMvViewport,
+    onPowerSaveChange,
     onExportJson,
     onImportJson,
   };
@@ -52,6 +56,7 @@ export function RetroRoom({
       onReady: () => callbacks.current.onReady(),
       onHoverHint: (h) => callbacks.current.onHoverHint(h),
       onMvViewport: (r) => callbacks.current.onMvViewport(r),
+      onPowerSaveChange: (eco) => callbacks.current.onPowerSaveChange(eco),
       onExportJson: () => callbacks.current.onExportJson(),
       onImportJson: () => callbacks.current.onImportJson(),
     });

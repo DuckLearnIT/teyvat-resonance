@@ -93,6 +93,8 @@
 }
 .room.is-ready .press-to-play {
   opacity: 1;
+}
+.room.is-ready:not(.is-eco) .press-to-play.is-boot {
   animation: breathe 2.6s ease-in-out 1.2s infinite;
 }
 .room.is-ready .press-to-play.is-off {

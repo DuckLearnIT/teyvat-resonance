@@ -49,6 +49,7 @@ export interface EngineOptions {
   onReady?: () => void;
   onHoverHint?: (hint: HoverHint | null) => void;
   onMvViewport?: (rect: MvViewportRect) => void;
+  onPowerSaveChange?: (ecoActive: boolean) => void;
   onExportJson: () => void;
   onImportJson: () => void;
 }
@@ -185,6 +186,14 @@ export class RoomEngine {
   private lastCrtAnimDraw = 0;
   private lastVcrAnimDraw = 0;
 
+  // Zero-GPU Background Hibernation & Adaptive On-Demand Frame Scheduler
+  private pageHidden = typeof document !== "undefined" ? document.hidden : false;
+  private windowFocused = typeof document !== "undefined" ? document.hasFocus() : true;
+  private activeUntil = 0;
+  private needsSingleFrame = true;
+  private lastRenderMs = 0;
+  public renderCount = 0;
+
   // Tactile 3D hover & press tracking
   private hoveredTapeIndex: number | null = null;
   private hoveredVcrAction: VcrActionId | null = null;
@@ -212,6 +221,8 @@ export class RoomEngine {
     this.crtController = new CrtScreenController(
       () => {
         this.crtDirty = true;
+        this.needsSingleFrame = true;
+        this.ensureLoop();
       },
       {
         onExportJson: options.onExportJson,
@@ -219,8 +230,13 @@ export class RoomEngine {
       },
     );
 
-    this.renderer = new WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const dpr = window.devicePixelRatio || 1;
+    this.renderer = new WebGLRenderer({
+      antialias: dpr < 1.35,
+      powerPreference: "low-power",
+      stencil: false,
+    });
+    this.renderer.setPixelRatio(Math.min(dpr, 1.5));
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = NoToneMapping;
     this.renderer.setClearColor(0x0e1617, 1);
@@ -233,19 +249,25 @@ export class RoomEngine {
     canvas.style.transition = options.reducedMotion ? "none" : "opacity 700ms ease-out";
     container.appendChild(canvas);
 
+    (window as unknown as { __ROOM_ENGINE__?: RoomEngine }).__ROOM_ENGINE__ = this;
+
     this.resizeObserver = new ResizeObserver(this.resize);
     this.resizeObserver.observe(container);
     this.resize();
 
     window.addEventListener("pointermove", this.onWindowPointerMove);
     window.addEventListener("pointerup", this.onWindowPointerUp);
+    window.addEventListener("focus", this.onWindowFocus);
+    window.addEventListener("blur", this.onWindowBlur);
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
     document.addEventListener("pointerleave", this.onPointerLeave);
     canvas.addEventListener("pointerdown", this.onCanvasPointerDown);
     canvas.addEventListener("wheel", this.onCanvasWheel, { passive: false });
 
     this.unsubscribeStore = useAppStore.subscribe((state, prev) => {
-      this.crtDirty = true;
-      this.vcrDirty = true;
+      if (!state.currentTrack) {
+        this.insertedSlotIndex = null;
+      }
       if (state.staticFlash && !prev.staticFlash && this.isOn) {
         this.flicker();
       }
@@ -260,8 +282,41 @@ export class RoomEngine {
               : "turningOff",
         );
       }
-      if (!state.currentTrack) {
-        this.insertedSlotIndex = null;
+
+      // Check if ONLY playback currentTime/duration ticked so we don't wake GPU 4x/sec!
+      const onlyProgressChanged =
+        state.currentTime !== prev.currentTime &&
+        state.currentTrack === prev.currentTrack &&
+        state.isPlaying === prev.isPlaying &&
+        state.tvChannel === prev.tvChannel &&
+        state.tvBooted === prev.tvBooted &&
+        state.playerVisualMode === prev.playerVisualMode &&
+        state.osdBanner === prev.osdBanner &&
+        state.settings === prev.settings &&
+        state.queue === prev.queue &&
+        state.tasteProfile === prev.tasteProfile &&
+        state.libraryQuery === prev.libraryQuery &&
+        state.searchInputOpen === prev.searchInputOpen &&
+        state.shelfPage === prev.shelfPage;
+
+      if (onlyProgressChanged) {
+        // When hidden or unfocused in another app, spend 0% GPU on timecode ticks!
+        if (this.pageHidden || !this.windowFocused) return;
+        if (Math.floor(state.currentTime) === Math.floor(prev.currentTime)) return;
+        this.vcrDirty = true;
+        if (state.tvBooted && state.tvChannel === "player") {
+          this.crtDirty = true;
+        }
+        this.needsSingleFrame = true;
+        this.ensureLoop();
+        return;
+      }
+
+      this.crtDirty = true;
+      this.vcrDirty = true;
+      this.needsSingleFrame = true;
+      if (!this.pageHidden && this.windowFocused) {
+        this.ensureLoop();
       }
     });
 
@@ -285,14 +340,85 @@ export class RoomEngine {
     this.scene.add(this.room.group);
     this.crtDirty = true;
     this.vcrDirty = true;
+    this.needsSingleFrame = true;
 
     if (!this.options.reducedMotion) this.setPhase("turningOn", performance.now() + 250);
-    this.raf = requestAnimationFrame(this.frame);
+    this.wakeLoop(1800);
     requestAnimationFrame(() => {
       this.renderer.domElement.style.opacity = "1";
       this.options.onReady?.();
     });
   }
+
+  private ensureLoop() {
+    if (
+      this.disposed ||
+      this.pageHidden ||
+      (!this.windowFocused && this.renderCount > 0) ||
+      this.raf !== 0
+    ) {
+      return;
+    }
+    this.last = performance.now() / 1000;
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  private stopLoop() {
+    if (this.raf !== 0) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+    }
+  }
+
+  private wakeLoop(boostMs = 1500) {
+    this.needsSingleFrame = true;
+    this.activeUntil = Math.max(this.activeUntil, performance.now() + boostMs);
+    this.ensureLoop();
+  }
+
+  private onVisibilityChange = () => {
+    this.pageHidden = document.hidden;
+    if (this.pageHidden) {
+      // Tab switched to background -> 0.0% WebGL & 2D Canvas GPU!
+      this.stopLoop();
+      this.activeUntil = 0;
+      if (this.lastMvRectKey !== "hidden") {
+        this.lastMvRectKey = "hidden";
+        this.options.onMvViewport?.({ left: 0, top: 0, width: 0, height: 0, visible: false });
+      }
+      this.options.onPowerSaveChange?.(true);
+    } else {
+      this.windowFocused = document.hasFocus();
+      this.crtDirty = true;
+      this.vcrDirty = true;
+      this.lastMvRectKey = "";
+      this.options.onPowerSaveChange?.(!this.windowFocused);
+      this.wakeLoop(1400);
+    }
+  };
+
+  private onWindowFocus = () => {
+    this.windowFocused = true;
+    this.crtDirty = true;
+    this.vcrDirty = true;
+    this.options.onPowerSaveChange?.(false);
+    this.wakeLoop(1400);
+  };
+
+  private onWindowBlur = () => {
+    this.windowFocused = false;
+    this.activeUntil = 0;
+    this.connect.t0 = -1;
+    this.glitch.t0 = -1;
+    this.hoveredTapeIndex = null;
+    this.hoveredVcrAction = null;
+    this.hoveredKnobIndex = null;
+    this.hoveredFader = false;
+    this.options.onHoverHint?.(null);
+    this.options.onPowerSaveChange?.(true);
+    // Stop continuous WebGL rendering immediately when user Alt-Tabs away!
+    this.stopLoop();
+  };
 
   private resize = () => {
     const w = this.container.clientWidth;
@@ -308,6 +434,10 @@ export class RoomEngine {
     this.camera.updateProjectionMatrix();
     this.options.onScale(h / (2 * half * FOCAL));
     this.lastMvRectKey = "";
+    if (!this.pageHidden && this.windowFocused) {
+      this.needsSingleFrame = true;
+      this.ensureLoop();
+    }
   };
 
   private getShelfSlots(): ResolvedTapeSlot[] {
@@ -565,6 +695,7 @@ export class RoomEngine {
         }
       },
     };
+    this.wakeLoop(1400);
   }
 
   private launchTapeEject() {
@@ -605,6 +736,7 @@ export class RoomEngine {
       fromVertical: !handle.isFlatSpeakerTape,
       committed: true,
     };
+    this.wakeLoop(1200);
   }
 
   private handleVcrAction(action: VcrActionId) {
@@ -671,6 +803,9 @@ export class RoomEngine {
   }
 
   private onWindowPointerMove = (e: PointerEvent) => {
+    if (this.pageHidden) return;
+    if (!this.windowFocused) this.windowFocused = true;
+    this.wakeLoop(1400);
     if (e.pointerType !== "touch") {
       this.pointer.tx = (e.clientX / window.innerWidth) * 2 - 1;
       this.pointer.ty = (e.clientY / window.innerHeight) * 2 - 1;
@@ -868,6 +1003,7 @@ export class RoomEngine {
 
   private onCanvasPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 || !this.room || !this.setNdcFromEvent(e.clientX, e.clientY)) return;
+    this.wakeLoop(1800);
 
     this.raycaster.setFromCamera(this.ndc, this.camera);
     const hits = this.raycaster.intersectObjects(this.room.interactiveMeshes, false);
@@ -949,6 +1085,7 @@ export class RoomEngine {
   };
 
   private onWindowPointerUp = (e: PointerEvent) => {
+    this.wakeLoop(1400);
     this.pressedVcrAction = null;
     this.crtDraggingHit = null;
 
@@ -988,6 +1125,7 @@ export class RoomEngine {
 
   private onCanvasWheel = (e: WheelEvent) => {
     if (!this.room || !this.setNdcFromEvent(e.clientX, e.clientY)) return;
+    this.wakeLoop(1400);
     this.raycaster.setFromCamera(this.ndc, this.camera);
     const hits = this.raycaster.intersectObjects(this.room.interactiveMeshes, false);
     const top = hits.find((h) => h.object.visible);
@@ -1045,11 +1183,15 @@ export class RoomEngine {
       this.crtDirty = true;
     }
     this.options.onHoverHint?.(null);
+    if (this.windowFocused && !this.pageHidden) {
+      this.wakeLoop(400);
+    }
   };
 
   private setPhase(phase: PowerPhase, t0 = performance.now()) {
     this.power = { phase, t0 };
     this.vcrDirty = true;
+    this.wakeLoop(1200);
   }
 
   get isOn() {
@@ -1072,21 +1214,27 @@ export class RoomEngine {
     }
     this.connect.t0 = performance.now();
     if (!this.options.reducedMotion) this.glitch.t0 = performance.now();
+    this.wakeLoop(4400);
   }
 
   resync() {
     if (!this.isOn) return;
     this.glitch.t0 = performance.now();
     this.connect.t0 = performance.now() + 250;
+    this.wakeLoop(4600);
   }
 
   setMotion(on: boolean) {
     this.motionEnabled = on;
+    this.wakeLoop(800);
     return on;
   }
 
   flicker() {
-    if (this.isOn) this.glitch.t0 = performance.now();
+    if (this.isOn) {
+      this.glitch.t0 = performance.now();
+      this.wakeLoop(800);
+    }
   }
 
   private updateTapeAndControlMeshes(now: number, dt: number) {
@@ -1579,13 +1727,16 @@ export class RoomEngine {
     const room = this.room!;
     const st = useAppStore.getState();
 
-    const animPlayer =
+    // Only animate CRT CanvasTexture continuously when watching the Cassette Equalizer ("deck") in a focused tab!
+    const animDeckEqualizer =
+      this.windowFocused &&
       this.isOn &&
       st.tvBooted &&
       st.tvChannel === "player" &&
+      st.playerVisualMode === "deck" &&
       st.isPlaying;
 
-    if (this.crtDirty || (animPlayer && now - this.lastCrtAnimDraw > 45)) {
+    if (this.crtDirty || (animDeckEqualizer && now - this.lastCrtAnimDraw > 75)) {
       this.crtDirty = false;
       this.lastCrtAnimDraw = now;
       const isTitle = this.crtController.render(room.crtCanvas, room.crtCtx, now / 1000);
@@ -1673,20 +1824,56 @@ export class RoomEngine {
   }
 
   private frame = (now: number) => {
-    if (this.disposed) return;
-    this.raf = requestAnimationFrame(this.frame);
-    if (!this.room) return;
+    this.raf = 0;
+    if (this.disposed || this.pageHidden || (!this.windowFocused && this.renderCount > 0)) {
+      return;
+    }
+    if (!this.room) {
+      this.raf = requestAnimationFrame(this.frame);
+      return;
+    }
+
+    const st = useAppStore.getState();
+    const isInteractiveActive =
+      now < this.activeUntil ||
+      this.power.phase === "turningOn" ||
+      this.power.phase === "turningOff" ||
+      this.glitch.t0 > 0 ||
+      this.connect.t0 > 0 ||
+      this.tapeFlight !== null ||
+      Boolean(this.tapeDrag?.dragging) ||
+      this.faderDragging ||
+      this.crtDraggingHit !== null;
+
+    const isFocusedDeckEqualizer =
+      this.windowFocused &&
+      this.isOn &&
+      st.tvBooted &&
+      st.tvChannel === "player" &&
+      st.playerVisualMode === "deck" &&
+      st.isPlaying;
+
+    // Frame-rate cap: 60 FPS when interacting (prevents 144Hz/240Hz GPU burn), 14 FPS for idle equalizer
+    const minIntervalMs = isInteractiveActive ? 15.5 : 70;
+    if (!this.needsSingleFrame && now - this.lastRenderMs < minIntervalMs) {
+      this.raf = requestAnimationFrame(this.frame);
+      return;
+    }
+
+    this.needsSingleFrame = false;
+    this.lastRenderMs = now;
 
     const t = now / 1000;
-    const dt = Math.min(0.05, Math.max(0, t - this.last));
+    const dt = Math.min(0.05, Math.max(0.001, t - this.last));
     this.last = t;
 
     const connect = this.updateScreen(now);
     this.updateTapeAndControlMeshes(now, dt);
     this.updateVcrStatusTexture(now);
 
-    const motion = this.options.reducedMotion || !this.motionEnabled ? 0 : 1;
-    const follow = 1 - Math.exp(-dt * 2.5);
+    const motion =
+      this.options.reducedMotion || !this.motionEnabled || !this.windowFocused ? 0 : 1;
+    const follow = 1 - Math.exp(-dt * 3.2);
     this.pointer.x += (this.pointer.tx * motion - this.pointer.x) * follow;
     this.pointer.y += (this.pointer.ty * motion - this.pointer.y) * follow;
     const idleX = motion * (Math.sin(t * 0.23) * 0.35 + Math.sin(t * 0.11 + 2) * 0.2);
@@ -1696,16 +1883,26 @@ export class RoomEngine {
     this.camera.lookAt(0, 0, -105);
 
     this.renderer.render(this.scene, this.camera);
+    this.renderCount += 1;
     this.updateMvViewportProjection();
+
+    // Only schedule next frame if an animation or active interaction is running!
+    // When idle, unfocused, or in another tab -> 0 FPS (zero GPU usage)!
+    if (isInteractiveActive || isFocusedDeckEqualizer) {
+      this.raf = requestAnimationFrame(this.frame);
+    }
   };
 
   dispose() {
     this.disposed = true;
-    cancelAnimationFrame(this.raf);
+    this.stopLoop();
     this.unsubscribeStore?.();
     this.resizeObserver.disconnect();
     window.removeEventListener("pointermove", this.onWindowPointerMove);
     window.removeEventListener("pointerup", this.onWindowPointerUp);
+    window.removeEventListener("focus", this.onWindowFocus);
+    window.removeEventListener("blur", this.onWindowBlur);
+    document.removeEventListener("visibilitychange", this.onVisibilityChange);
     document.removeEventListener("pointerleave", this.onPointerLeave);
     this.renderer.domElement.removeEventListener("pointerdown", this.onCanvasPointerDown);
     this.renderer.domElement.removeEventListener("wheel", this.onCanvasWheel);

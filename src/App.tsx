@@ -16,6 +16,7 @@ export function App() {
 
   const [ready, setReady] = useState(false);
   const [motion, setMotion] = useState(true);
+  const [ecoGpu, setEcoGpu] = useState(false);
   const [hoverHint, setHoverHint] = useState<HoverHint | null>(null);
 
   useEffect(() => {
@@ -38,8 +39,8 @@ export function App() {
       el.style.pointerEvents = "none";
       el.style.left = "-9999px";
       el.style.top = "-9999px";
-      el.style.width = "320px";
-      el.style.height = "180px";
+      el.style.width = "1px";
+      el.style.height = "1px";
       return;
     }
     el.style.left = `${rect.left.toFixed(1)}px`;
@@ -190,7 +191,7 @@ export function App() {
   return (
     <div
       ref={root}
-      className={`room fixed inset-0 overflow-hidden bg-[#0e1617] ${ready ? "is-ready" : ""}`}
+      className={`room fixed inset-0 overflow-hidden bg-[#0e1617] ${ready ? "is-ready" : ""} ${ecoGpu ? "is-eco" : ""}`}
     >
       <RetroRoom
         onEngine={onEngine}
@@ -198,6 +199,7 @@ export function App() {
         onReady={() => setReady(true)}
         onHoverHint={setHoverHint}
         onMvViewport={onMvViewport}
+        onPowerSaveChange={setEcoGpu}
         onExportJson={handleExportJson}
         onImportJson={handleImportJson}
       />
